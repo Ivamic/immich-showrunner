@@ -56,6 +56,8 @@ class State:
     targets: list[str] = field(default_factory=list)
     jellyfin_pending: int = 0
     kodi_pending: int = 0
+    # Kodi did not answer the last pass: it is off, the shows wait for it (not an error).
+    kodi_offline: bool = False
     created: int = 0
     replaced: int = 0
     removed: int = 0
@@ -90,6 +92,13 @@ class State:
         self.targets = [r.target for r in reports]
         self.jellyfin_pending = sum(r.media_server_pending for r in reports if r.target == JELLYFIN)
         self.kodi_pending = sum(r.media_server_pending for r in reports if r.target == KODI)
+        offline = any(r.media_server_offline for r in reports if r.target == KODI)
+        # Said once when Kodi goes away and once when it is back, not on every pass.
+        if offline and not self.kodi_offline:
+            log.warning("Kodi does not answer (it is off?): the changes wait for it")
+        elif self.kodi_offline and not offline:
+            log.info("Kodi answers again")
+        self.kodi_offline = offline
         self.created = sum(r.created for r in reports)
         self.replaced = sum(r.replaced for r in reports)
         self.removed = sum(r.removed for r in reports)

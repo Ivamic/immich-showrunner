@@ -83,6 +83,8 @@ def print_report(report: SyncReport) -> None:
         print(f"  left alone: {outcome.action.path} ({outcome.detail})")
     for error in report.errors:
         print(f"  ERROR: {error}")
+    if report.media_server_offline:
+        print("  the media server did not answer (it is off?): the changes wait for it")
     if report.media_server_pending:
         pending = report.media_server_pending
         print(f"  the media server still has to be told about {pending} show(s)")

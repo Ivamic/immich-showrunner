@@ -37,6 +37,7 @@ class Status(BaseModel):
     targets: list[str]
     jellyfin_pending: int
     kodi_pending: int
+    kodi_offline: bool
     created: int
     replaced: int
     removed: int
@@ -76,6 +77,7 @@ async def status(request: Request, user: CurrentUser) -> Status:
         targets=s.targets,
         jellyfin_pending=s.jellyfin_pending,
         kodi_pending=s.kodi_pending,
+        kodi_offline=s.kodi_offline,
         created=s.created,
         replaced=s.replaced,
         removed=s.removed,

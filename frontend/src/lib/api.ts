@@ -81,6 +81,8 @@ export interface Status {
 	targets: string[];
 	jellyfin_pending: number;
 	kodi_pending: number;
+	/** Kodi did not answer the last pass: it is off, the changes wait for it. */
+	kodi_offline: boolean;
 	created: number;
 	replaced: number;
 	removed: number;

@@ -112,7 +112,12 @@
 			{/if}
 			{#if status.targets.includes('kodi')}
 				<dt>{m.status_kodi_pending_label()}</dt>
-				<dd>{status.kodi_pending}</dd>
+				<dd>
+					{status.kodi_pending}
+					{#if status.kodi_offline}
+						<span class="offline">{m.status_kodi_offline()}</span>
+					{/if}
+				</dd>
 			{/if}
 			{#if status.slideshows_drawn || status.slideshows_waiting}
 				<dt>{m.status_slideshows_label()}</dt>
@@ -266,6 +271,11 @@
 		color: var(--color-text-muted);
 		font-size: var(--text-sm);
 		margin: var(--space-2) 0;
+	}
+	.offline {
+		margin-left: var(--space-2);
+		color: var(--color-text-muted);
+		font-size: var(--text-sm);
 	}
 	.version {
 		margin-top: var(--space-8);

@@ -30,7 +30,12 @@ from showrunner.targets.base import JELLYFIN, KODI
 from showrunner.targets.jellyfin.client import JellyfinClient, JellyfinError, tell_jellyfin
 from showrunner.targets.jellyfin.layout import JellyfinLayout
 from showrunner.targets.jellyfin.people import tend_people
-from showrunner.targets.kodi.client import KodiClient, KodiError, tell_kodi
+from showrunner.targets.kodi.client import (
+    KodiClient,
+    KodiError,
+    KodiUnreachableError,
+    tell_kodi,
+)
 from showrunner.targets.kodi.layout import KodiLayout
 from showrunner.targets.specials import SlideshowStore
 
@@ -261,7 +266,8 @@ async def tell_kodi_of(
     settings: Settings, sessions: async_sessionmaker[AsyncSession], report: SyncReport
 ) -> list[str]:
     """Tell Kodi about every show queued for it. A failure is noted in the report; the shows
-    stay queued for the next pass (Kodi on a TV box is often off)."""
+    stay queued for the next pass. Kodi that does not answer at all is off (a TV box often is):
+    that is marked as offline, not as an error."""
     kodi = kodi_client(settings)
     if kodi is None:
         if report.changed_folders or report.gone_albums:
@@ -276,6 +282,9 @@ async def tell_kodi_of(
         try:
             async with kodi:
                 notes.extend(await catch_up_kodi(kodi, registry, settings.kodi_output_path))
+        except KodiUnreachableError:
+            await session.rollback()
+            report.media_server_offline = True
         except KodiError as exc:
             await session.rollback()
             report.errors.append(f"Kodi was not told about the changes, will retry: {exc}")

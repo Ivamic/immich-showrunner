@@ -115,7 +115,7 @@ class KodiClient:
         """Whether Kodi reaches the folder right now (a network share may be down)."""
         try:
             await self.call("Files.GetDirectory", {"directory": directory, "media": "video"})
-        except KodiUnreachableError:
+        except (KodiUnreachableError, KodiAuthError):
             raise
         except KodiError:
             return False

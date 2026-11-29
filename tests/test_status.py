@@ -161,3 +161,19 @@ def test_access_log_leaves_out_reads_that_succeed() -> None:
     assert quiet.filter(record("POST", "/api/sync", 202))
     assert quiet.filter(record("GET", "/api/status", 401))
     assert quiet.filter(record("GET", "/api/health", 500))
+
+
+def test_kodi_that_is_off_is_said_once(caplog: pytest.LogCaptureFixture) -> None:
+    state = State()
+    off = SyncReport(dry_run=False, target="kodi", media_server_offline=True)
+    with caplog.at_level("INFO", logger="showrunner.scheduler"):
+        state.record([off], [])
+        state.record([off], [])
+        assert state.kodi_offline and state.last_ok is True
+        state.record([SyncReport(dry_run=False, target="kodi")], [])
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [
+        "Kodi does not answer (it is off?): the changes wait for it",
+        "Kodi answers again",
+    ]
+    assert not state.kodi_offline

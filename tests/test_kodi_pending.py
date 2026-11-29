@@ -10,15 +10,17 @@ from uuid import UUID
 
 import httpx2
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from fake_immich import FakeImmich
-from showrunner.config import parse_path_map
+from showrunner import runner
+from showrunner.config import Settings, parse_path_map
 from showrunner.model.show import Options
 from showrunner.runner import catch_up_kodi
+from showrunner.store.db import make_session_factory
 from showrunner.store.registry import Registry
 from showrunner.sync.executor import Executor
-from showrunner.sync.service import Output, sync_outputs
+from showrunner.sync.service import Output, SyncReport, sync_outputs
 from showrunner.targets.jellyfin.layout import JellyfinLayout
 from showrunner.targets.kodi.client import KodiClient, KodiUnreachableError
 from showrunner.targets.kodi.layout import KodiLayout
@@ -142,3 +144,60 @@ async def test_changed_show_is_refreshed_and_hidden_show_is_removed(
     assert kodi.calls[5][1]["directory"] == f"{OUTPUT}/Kept [imm-00000001]/"
     assert kodi.calls[7][1]["tvshowid"] == 21
     assert f"Kodi: removed the show of album {hidden}" in done
+
+
+def kodi_settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        immich_url="http://immich.test",
+        immich_api_key="key",
+        database_url="postgresql+asyncpg://unused/unused",
+        kodi_url="http://k.test",
+        kodi_output_path=OUTPUT,
+    )
+
+
+async def test_kodi_that_is_off_is_not_an_error(
+    engine: AsyncEngine, session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    immich = FakeImmich()
+    album = immich.add_album(1, "Family")
+    immich.add_video(album, 1, "2024-01-05T12:00:00")
+    await sync(immich, session, tmp_path)
+    kodi = Kodi()
+    kodi.off = True
+    monkeypatch.setattr(runner, "kodi_client", lambda settings: kodi.client())
+    sessions = make_session_factory(engine)
+
+    report = SyncReport(dry_run=False, target="kodi")
+    await runner.tell_kodi_of(kodi_settings(), sessions, report)
+    assert report.media_server_offline and report.ok
+    assert report.errors == [] and report.media_server_pending == 1
+
+    # Kodi is back.
+    kodi.off = False
+    report = SyncReport(dry_run=False, target="kodi")
+    await runner.tell_kodi_of(kodi_settings(), sessions, report)
+    assert not report.media_server_offline and report.media_server_pending == 0
+
+
+async def test_kodi_that_answers_wrong_is_an_error(
+    engine: AsyncEngine, session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    immich = FakeImmich()
+    album = immich.add_album(1, "Family")
+    immich.add_video(album, 1, "2024-01-05T12:00:00")
+    await sync(immich, session, tmp_path)
+
+    def rejects(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(401)
+
+    client = KodiClient("http://k.test", "kodi", "", transport=httpx2.MockTransport(rejects))
+    monkeypatch.setattr(runner, "kodi_client", lambda settings: client)
+    report = SyncReport(dry_run=False, target="kodi")
+    await runner.tell_kodi_of(kodi_settings(), make_session_factory(engine), report)
+    assert not report.media_server_offline and not report.ok
+    assert report.errors == [
+        "Kodi was not told about the changes, will retry: "
+        "Kodi rejected the user name or the password"
+    ]

@@ -66,6 +66,9 @@ class SyncReport:
     visible_albums: frozenset[UUID] = field(default_factory=frozenset)
     # Shows the media server still has to be told about, after this pass.
     media_server_pending: int = 0
+    # The media server did not answer at all (Kodi on a TV box that is off): not an error, the
+    # shows wait for it.
+    media_server_offline: bool = False
     # Pictures that could not be taken from Immich; they are tried again on the next pass.
     pictures_failed: list[str] = field(default_factory=list)
     # Videos still to look at for the pictures, per album.
