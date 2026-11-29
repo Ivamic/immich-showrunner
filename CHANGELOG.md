@@ -7,6 +7,29 @@ between releases.
 
 ## [Unreleased]
 
+### Added
+
+- **Hours for drawing slideshows**, on the Slideshows page: a week by 24 hours, painted by dragging
+  across it, by the clock of the server (`TZ` in `.env`). Outside the painted hours no slideshow is
+  begun, and one being drawn is finished; syncs go on at any hour. Without a schedule, at any hour,
+  as before.
+- **Pictures for an album of photos only**: its poster, wide picture, backdrop and logo are drawn
+  from its photos in the style of the album (screenshots and documents left out, as in
+  slideshows), and "Other style" and "Other frames" work for it. The photos are the ones looked at
+  for slideshows, so slideshows must be on.
+
+### Changed
+
+- **Kodi that does not answer is not an error**: a TV box is often off. The Status page says so
+  quietly next to the shows waiting for Kodi, the log says it once when Kodi goes away and once
+  when it is back, and the changes reach Kodi when it is on. A wrong user name or password stays
+  an error.
+
+### Fixed
+
+- **A poster from a cover photo edited in Immich** (turned or cropped) is taken again, as edited;
+  before, it stayed as it was, and pictures from Immich came unedited.
+
 ## [0.4.1] - 2026-11-23
 
 ### Added

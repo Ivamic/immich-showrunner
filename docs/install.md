@@ -117,6 +117,7 @@ Status page.
 | `SHOWRUNNER_SLIDESHOW_BUDGET_SECONDS` | `240` | Time a sync may spend looking at new photos (about a second a photo) |
 | `SHOWRUNNER_SLIDESHOW_CREDITS` | `true` | The credits at the end of a slideshow, until changed on the page |
 | `SHOWRUNNER_SLIDESHOW_TRASH_DAYS` | `90` | Days a slideshow drawn again or removed is kept in the trash |
+| `TZ` | — | Time zone of the server (for example `Europe/Berlin`), for the hours for drawing slideshows; UTC without it |
 | `SHOWRUNNER_VERSION` | `0` | The version of the image; see [Updating](#updating) |
 
 After changing a setting: `docker compose up -d`, then `docker compose run --rm app sync`, so that
@@ -312,6 +313,10 @@ placed after that season. An album of photos only becomes a show of slideshows o
   is drawn again when its photos, its music or the style of the album change; the one drawn before
   stays in the library meanwhile, with its watched mark. The page shows the slideshow being drawn,
   how far it is and how many wait.
+- **Hours for drawing**: on the Slideshows page, a week by 24 hours you paint by dragging across it
+  (the nights, for example, to leave the server free in the day). Outside the painted hours no
+  slideshow is begun, and the one being drawn is finished; syncs go on at any hour. The hours are
+  those of the server's clock: set `TZ` in `.env` (for example `TZ=Europe/Berlin`), or they are UTC.
 - **The trash**: a slideshow drawn again or removed is moved to `.trash` in the folder of slideshows
   (in the data volume without one) and deleted after `SHOWRUNNER_SLIDESHOW_TRASH_DAYS` (90) days. The
   page of the album lists the versions there, to download; every slideshow can be downloaded there
