@@ -498,7 +498,7 @@ async def _with_videos(
     for position, action in enumerate(ordered):
         assert action.desired is not None and action.desired.video is not None
         special = action.desired.video.special
-        if specials is None or not (specials.drawn(special.version) or specials.budget_left()):
+        if specials is None or not (specials.drawn(special.version) or specials.may_begin()):
             left.add(action.path)
             continue
         try:

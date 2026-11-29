@@ -274,7 +274,24 @@ export interface SlideshowSettings {
 	folder: boolean;
 	/** The data folder is there: without it nothing can be drawn. */
 	data: boolean;
+	/** The hours slideshows are drawn in (`schedule.ts`); null: at any hour. */
+	schedule: number[] | null;
+	/** The schedule lets a slideshow be begun now; and when that changes next. */
+	in_hours: boolean;
+	hours_change_at: string | null;
+	clock: ServerClock;
 }
+
+/** The clock the schedule goes by: the time zone of the server (`TZ`). */
+export interface ServerClock {
+	/** IANA name; null when `TZ` is not set (then usually UTC). */
+	zone: string | null;
+	utc_offset_min: number;
+}
+
+/** The hours slideshows are drawn in; every hour on is kept as "at any hour". */
+export const putSlideshowSchedule = (schedule: number[]) =>
+	request<SlideshowSettings>('PUT', '/slideshow/schedule', { schedule });
 
 export const getSlideshowSettings = () => request<SlideshowSettings>('GET', '/slideshow/settings');
 export const putSlideshowSettings = (

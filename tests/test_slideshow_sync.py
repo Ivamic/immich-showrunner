@@ -9,7 +9,7 @@ import json
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -191,17 +191,30 @@ def test_a_slideshow_is_written_replaced_and_removed_only_as_the_app_wrote_it(
 # --- a whole pass -----------------------------------------------------------------------------
 
 
+MONDAY_NOON = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
+NIGHTS = [(1 << 23) | 0b1111111] * 7  # 23:00-06:59 every day
+
+
 class FakeSpecials(SpecialsContext):
     """Draws a slideshow as a few bytes naming its version, in no time; counts what it draws."""
 
-    def __init__(self, data_dir: Path, *, budget: float = 600.0) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        budget: float = 600.0,
+        schedule: list[int] | None = None,
+        now: datetime = MONDAY_NOON,
+    ) -> None:
         super().__init__(
             data_dir=data_dir,
             full=True,
             styles=["film"],
             budget_seconds=budget,
+            schedule=schedule,
             worker=None,  # type: ignore[arg-type]
             clock=lambda: 0.0,
+            now=lambda: now,
         )
         self.made: list[str] = []
         self.clips: list[Clip] = []
@@ -454,6 +467,23 @@ async def test_what_the_time_does_not_allow_waits_for_the_next_pass(
     later = FakeSpecials(data)
     await one_pass(immich, session, out, later)
     assert later.made == ["2023-0"]
+    assert len(specials_in(out)) == 2
+
+
+@pytest.mark.anyio
+async def test_slideshows_wait_for_their_hours(session: AsyncSession, tmp_path: Path) -> None:
+    """Outside the hours of the schedule no slideshow is begun (D-114); in them, it is."""
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    day = FakeSpecials(data, schedule=NIGHTS)
+    report = await one_pass(immich, session, out, day)
+    assert report.ok and report.slideshows_waiting == 1
+    assert day.made == [] and specials_in(out) == {}
+
+    night = FakeSpecials(data, schedule=NIGHTS, now=MONDAY_NOON.replace(hour=23, minute=30))
+    await one_pass(immich, session, out, night)
+    assert night.made == ["2023-0"]
     assert len(specials_in(out)) == 2
 
 

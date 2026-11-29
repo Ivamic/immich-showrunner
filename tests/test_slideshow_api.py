@@ -91,8 +91,15 @@ def in_db(database: str, work: Any) -> Any:
 # --- settings and albums ----------------------------------------------------------------------
 
 
+BASIC = ("enabled", "credits", "language", "places", "folder", "data")
+
+
+def basic(settings: dict[str, Any]) -> dict[str, Any]:
+    return {key: settings[key] for key in BASIC}
+
+
 def test_slideshows_are_on_until_switched_off_on_the_page(client: TestClient) -> None:
-    got = client.get("/api/slideshow/settings").json()
+    got = basic(client.get("/api/slideshow/settings").json())
     assert got == {
         "enabled": True,
         "credits": True,
@@ -104,7 +111,7 @@ def test_slideshows_are_on_until_switched_off_on_the_page(client: TestClient) ->
     put = client.put("/api/slideshow/settings", json={"enabled": False})
     assert put.json()["enabled"] is False and put.json()["credits"] is True
     put = client.put("/api/slideshow/settings", json={"credits": False})
-    assert put.json() == {
+    assert basic(put.json()) == {
         "enabled": False,
         "credits": False,
         "language": "en",
@@ -120,6 +127,23 @@ def test_the_language_of_the_text_and_the_places_are_set_on_the_page(client: Tes
     again = client.put("/api/slideshow/settings", json={"credits": False}).json()
     assert (again["language"], again["places"]) == ("ru", False), "the rest stays"
     assert client.put("/api/slideshow/settings", json={"language": "es"}).status_code == 422
+
+
+def test_the_hours_of_drawing_are_set_on_the_page(client: TestClient) -> None:
+    got = client.get("/api/slideshow/settings").json()
+    assert got["schedule"] is None and got["in_hours"] is True
+    assert got["hours_change_at"] is None and "utc_offset_min" in got["clock"]
+
+    nights = [(1 << 23) | 0b1111111] * 7
+    put = client.put("/api/slideshow/schedule", json={"schedule": nights}).json()
+    assert put["schedule"] == nights and put["hours_change_at"] is not None
+    other = client.put("/api/slideshow/settings", json={"credits": False}).json()
+    assert other["schedule"] == nights, "the other settings leave the hours alone"
+
+    # Every hour on is kept as "at any hour"; a schedule that is not one is refused.
+    full = client.put("/api/slideshow/schedule", json={"schedule": [2**24 - 1] * 7}).json()
+    assert full["schedule"] is None and full["credits"] is False
+    assert client.put("/api/slideshow/schedule", json={"schedule": [0] * 6}).status_code == 422
 
 
 def plan_of(database: str, album: UUID, version: str = "v1") -> None:

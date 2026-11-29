@@ -21,6 +21,9 @@
 	import { errorMessage } from '#lib/errors.js';
 	import { LANGUAGE_NAMES } from '#lib/languages.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
+	import ScheduleDialog from '#lib/ScheduleDialog.svelte';
+	import { serverTime } from '#lib/schedule.js';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import SlideshowProgress from '#lib/SlideshowProgress.svelte';
@@ -42,6 +45,7 @@
 		null
 	);
 	let removing = $state<Track | null>(null);
+	let scheduling = $state(false);
 	let fileInput = $state<HTMLInputElement>();
 
 	async function load() {
@@ -156,6 +160,17 @@
 		seconds === null
 			? ''
 			: `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+	/** "Draws until 07:00" or "Waits until 23:00" by the schedule; "at any hour" without one. */
+	const hours = $derived.by(() => {
+		if (!settings?.schedule) return m.slideshow_hours_always();
+		if (!settings.hours_change_at) {
+			return settings.in_hours ? m.slideshow_hours_always() : m.slideshow_hours_never();
+		}
+		const time = serverTime(settings.hours_change_at, settings.clock, getLocale());
+		return settings.in_hours
+			? m.slideshow_hours_drawing_until({ time })
+			: m.slideshow_hours_waiting_until({ time });
+	});
 	const setPieces = $derived((music ?? []).filter((t) => t.kind === 'set'));
 	const ownPieces = $derived((music ?? []).filter((t) => t.kind === 'own'));
 </script>
@@ -226,7 +241,33 @@
 			</select>
 		</label>
 		<p class="hint">{m.slideshow_language_hint()}</p>
+		<div class="hours">
+			<span class="st-field__label">{m.slideshow_hours()}</span>
+			<span>{hours}</span>
+			<button
+				type="button"
+				class="st-btn st-btn--sm st-btn--secondary"
+				disabled={busy}
+				onclick={() => (scheduling = true)}
+			>
+				<Icon name="clock" size={14} />
+				{m.slideshow_hours_edit()}
+			</button>
+		</div>
+		<p class="hint">{m.slideshow_hours_hint()}</p>
 	</section>
+	{#if scheduling}
+		<ScheduleDialog
+			schedule={settings.schedule}
+			clock={settings.clock}
+			onclose={() => (scheduling = false)}
+			onsaved={(changed) => {
+				settings = changed;
+				scheduling = false;
+				done();
+			}}
+		/>
+	{/if}
 {:else if !error}
 	<p>{m.status_loading()}</p>
 {/if}
@@ -403,6 +444,13 @@
 		flex-direction: column;
 		gap: var(--space-1);
 		max-width: 48rem;
+	}
+	.hours {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-4);
 	}
 	.language {
 		max-width: 16rem;

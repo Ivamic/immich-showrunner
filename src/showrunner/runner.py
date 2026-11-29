@@ -238,6 +238,7 @@ async def sync_once(
                     places=setting.places if setting is not None else True,
                     threads=settings.slideshow_threads,
                     budget_seconds=settings.slideshow_render_budget_seconds,
+                    schedule=setting.schedule if setting is not None else None,
                 )
         reports = await sync_outputs(
             immich=immich,

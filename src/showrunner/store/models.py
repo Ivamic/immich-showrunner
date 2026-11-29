@@ -213,6 +213,8 @@ class SlideshowSettingRow(Base):
     language: Mapped[str] = mapped_column(String(8), default="en", server_default="en")
     # Where the photos were taken, a line under the title.
     places: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # The hours slideshows are drawn in (`showrunner.schedule_hours`); None: at any hour.
+    schedule: Mapped[list[int] | None] = mapped_column(JSONB, default=None)
 
 
 class AlbumSlideshowRow(Base):

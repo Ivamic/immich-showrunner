@@ -283,7 +283,7 @@ class Registry:
             select(SlideshowSettingRow).execution_options(populate_existing=True)
         )
 
-    async def save_slideshow_setting(self, **values: bool | str) -> None:
+    async def save_slideshow_setting(self, **values: bool | str | list[int] | None) -> None:
         statement = insert(SlideshowSettingRow).values(id=1, **values)
         await self._session.execute(
             statement.on_conflict_do_update(index_elements=[SlideshowSettingRow.id], set_=values)

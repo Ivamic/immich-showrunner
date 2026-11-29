@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from showrunner import schedule_hours
 from showrunner.api.auth import CurrentUser, DbDep, SettingsDep
 from showrunner.api.errors import ApiError
 from showrunner.api.shows import AlbumsDep, row_for, state_of
@@ -57,6 +58,14 @@ Language = Literal["en", "de", "fr", "it", "ru"]
 # --- settings ---------------------------------------------------------------------------------
 
 
+class ServerClock(BaseModel):
+    """The clock the schedule goes by: the time zone of the server (`TZ`)."""
+
+    zone: str | None
+    """IANA name; None when `TZ` is not set (then usually UTC)."""
+    utc_offset_min: int
+
+
 class SettingsOut(BaseModel):
     enabled: bool
     credits: bool
@@ -68,6 +77,18 @@ class SettingsOut(BaseModel):
     """A folder of slideshows is set: the output folders link to it (D-102)."""
     data: bool
     """The data folder is there: without it nothing can be drawn."""
+    schedule: list[int] | None
+    """The hours slideshows are drawn in (D-114): 7 days of hour bits, Monday first; None: at
+    any hour."""
+    in_hours: bool
+    """The schedule lets a slideshow be begun now."""
+    hours_change_at: datetime | None
+    """When that changes next; None when it never does."""
+    clock: ServerClock
+
+
+class ScheduleIn(BaseModel):
+    schedule: list[int]
 
 
 class SettingsIn(BaseModel):
@@ -79,6 +100,10 @@ class SettingsIn(BaseModel):
 
 async def _settings(db: DbDep, settings: Settings) -> SettingsOut:
     row = await Registry(db).slideshow_setting()
+    hours = row.schedule if row is not None else None
+    zone, zone_name = schedule_hours.server_zone()
+    now = datetime.now(zone)
+    offset = now.utcoffset()
     return SettingsOut(
         # On unless switched off on the page (since 0.5; before, off until switched on).
         enabled=settings.slideshow or (row is None or row.enabled),
@@ -87,6 +112,13 @@ async def _settings(db: DbDep, settings: Settings) -> SettingsOut:
         places=row.places if row is not None else True,
         folder=settings.slideshow_dir is not None,
         data=settings.data_dir is not None,
+        schedule=hours,
+        in_hours=schedule_hours.is_open(hours, now),
+        hours_change_at=schedule_hours.next_change(hours, now),
+        clock=ServerClock(
+            zone=zone_name,
+            utc_offset_min=int(offset.total_seconds() // 60) if offset is not None else 0,
+        ),
     )
 
 
@@ -99,20 +131,42 @@ async def get_settings(user: CurrentUser, db: DbDep, settings: SettingsDep) -> S
 async def put_settings(
     body: SettingsIn, request: Request, user: CurrentUser, db: DbDep, settings: SettingsDep
 ) -> SettingsOut:
-    values: dict[str, bool | str] = {k: v for k, v in body.model_dump().items() if v is not None}
+    values: dict[str, bool | str | list[int] | None] = {
+        k: v for k, v in body.model_dump().items() if v is not None
+    }
     if values:
-        registry = Registry(db)
-        current = await registry.slideshow_setting()
-        base: dict[str, bool | str] = {
-            "enabled": current.enabled if current is not None else True,
-            "credits": current.credits if current is not None else settings.slideshow_credits,
-            "language": language_of(current.language if current is not None else None),
-            "places": current.places if current is not None else True,
-        }
-        await registry.save_slideshow_setting(**(base | values))
-        await registry.commit()
+        await _save_setting(db, settings, values)
         state_of(request).request()
     return await _settings(db, settings)
+
+
+@router.put("/slideshow/schedule")
+async def put_schedule(
+    body: ScheduleIn, request: Request, user: CurrentUser, db: DbDep, settings: SettingsDep
+) -> SettingsOut:
+    """The hours slideshows are drawn in; every hour on is kept as "at any hour"."""
+    if not schedule_hours.valid(body.schedule):
+        raise ApiError(422, "bad_schedule")
+    await _save_setting(db, settings, {"schedule": schedule_hours.normalized(body.schedule)})
+    state_of(request).request()
+    return await _settings(db, settings)
+
+
+async def _save_setting(
+    db: DbDep, settings: Settings, values: dict[str, bool | str | list[int] | None]
+) -> None:
+    """Change some settings of slideshows; the row is made with the others as they are now."""
+    registry = Registry(db)
+    current = await registry.slideshow_setting()
+    base: dict[str, bool | str | list[int] | None] = {
+        "enabled": current.enabled if current is not None else True,
+        "credits": current.credits if current is not None else settings.slideshow_credits,
+        "language": language_of(current.language if current is not None else None),
+        "places": current.places if current is not None else True,
+        "schedule": current.schedule if current is not None else None,
+    }
+    await registry.save_slideshow_setting(**(base | values))
+    await registry.commit()
 
 
 # --- the slideshows of an album ---------------------------------------------------------------

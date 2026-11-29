@@ -30,6 +30,7 @@ from showrunner.artwork.worker import ArtworkWorker, music_task, render_task, re
 from showrunner.immich.client import ImmichClient, ImmichError
 from showrunner.model.naming import WHOLE_ALBUM
 from showrunner.model.show import SINGLE_SEASON, SeasonMode, Show, Special
+from showrunner.schedule_hours import is_open, server_now
 from showrunner.slideshow.content import album_mood
 from showrunner.slideshow.library import (
     Piece,
@@ -69,8 +70,12 @@ class SpecialsContext:
     """Where the photos were taken, under the title; an album may say otherwise."""
     threads: int = 2
     budget_seconds: float = 600.0
+    schedule: list[int] | None = None
+    """The hours slideshows are begun in (D-114); None: at any hour."""
     worker: ArtworkWorker = field(default_factory=render_worker)
     clock: Callable[[], float] = time.monotonic
+    now: Callable[[], datetime] = server_now
+    """Now by the clock of the server, for the schedule."""
     _pieces: dict[str, Piece] = field(default_factory=dict)
     _drawn: dict[str, tuple[Path, str]] = field(default_factory=dict)
     _started: float | None = None
@@ -104,6 +109,11 @@ class SpecialsContext:
         if self._started is None:
             self._started = self.clock()
         return self.clock() - self._started < self.budget_seconds
+
+    def may_begin(self) -> bool:
+        """Whether another slideshow may be begun now: the schedule is open, and the time of the
+        pass is not up. One being drawn is drawn to the end."""
+        return is_open(self.schedule, self.now()) and self.budget_left()
 
     @property
     def progress_file(self) -> Path:
