@@ -7,6 +7,8 @@ between releases.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
 ### Added
 
 - **Hours for drawing slideshows**, on the Slideshows page: a week by 24 hours, painted by dragging
@@ -29,6 +31,12 @@ between releases.
 
 - **A poster from a cover photo edited in Immich** (turned or cropped) is taken again, as edited;
   before, it stayed as it was, and pictures from Immich came unedited.
+
+### Security
+
+- No new dependency. Known vulnerabilities, checked for 0.5.0: none in the Python packages and none
+  in what the web page ships; one moderate in the tools that check the code of the page (minimatch
+  under eslint), which does not reach the image.
 
 ## [0.4.1] - 2026-11-23
 
