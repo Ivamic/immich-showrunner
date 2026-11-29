@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -82,8 +82,13 @@ class ArtworkPlan:
 
 
 async def plan_artwork(
-    shows: list[tuple[Show, str]], registry: Registry, context: ArtworkContext
+    shows: list[tuple[Show, str]],
+    registry: Registry,
+    context: ArtworkContext,
+    photos: Mapping[UUID, Sequence[FrameLook]] | None = None,
 ) -> ArtworkPlan:
+    """`photos`: the photos of the albums as frames, for a show without any frame of a video
+    once all its videos are looked at (an album of photos only)."""
     result = ArtworkPlan()
     videos = {
         episode.asset_id: Video(episode.asset_id, episode.checksum, seconds(episode.duration_ms))
@@ -120,6 +125,7 @@ async def plan_artwork(
         looks, waiting = looks_of(show, rows)
         if waiting:
             result.waiting[show.album_id] = waiting
+        own_photos = (photos or {}).get(show.album_id, ()) if not waiting else ()
         art = chosen.get(show.album_id)
         style_id = art.style_id if art is not None and art.style_id in context.styles else None
         if style_id is None or style_id in disabled:
@@ -133,8 +139,9 @@ async def plan_artwork(
                 art.seed if art is not None else 0,
                 seeds=art.slot_seeds if art is not None else None,
                 season_posters=show.seasons != (SINGLE_SEASON,),
+                photos=own_photos,
             )
-            if any(looks.values())
+            if any(looks.values()) or own_photos
             else {}
         )
         if art is not None and art.pinned_jobs:

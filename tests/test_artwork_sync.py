@@ -4,6 +4,7 @@ drawn only when their plan changes; without artwork the poster is the album's co
 
 import os
 import random
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -11,11 +12,12 @@ from uuid import UUID
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from fake_immich import FakeImmich, asset_id
-from showrunner.artwork.jobs import ArtworkJob, choose_style, plan_show
-from showrunner.artwork.make import Video
+from showrunner.artwork.jobs import PHOTO_AT, ArtworkJob, ChosenFrame, choose_style, plan_show
+from showrunner.artwork.make import ArtworkError, Video, draw
 from showrunner.artwork.quality import Quality
 from showrunner.artwork.select import LOOK_VERSION, FrameLook
 from showrunner.artwork.style import OutputKind, builtin_styles
@@ -366,3 +368,61 @@ async def test_choices_from_the_page_reach_the_pictures(
     await registry.commit()
     drawn = (await again()).drawn
     assert drawn and all(job.style_id != style for job in drawn)
+
+
+# --- an album of photos only (D-114) ------------------------------------------------------------
+
+
+def photo_look(n: int) -> FrameLook:
+    return replace(fake_look(asset_id(n), 0.0), at=PHOTO_AT)
+
+
+def test_an_album_of_photos_is_drawn_from_its_photos() -> None:
+    immich = FakeImmich()
+    album = immich.add_album(1, "Photos")
+    show = build_show(Album.model_validate(immich.albums[album]), [], OPTIONS)
+    photos = [photo_look(n) for n in range(10, 16)]
+    jobs = plan_show(show, {}, STYLES["mosaic"], photos=photos)
+    assert set(jobs) == {
+        (OutputKind.SERIES_POSTER, None),
+        (OutputKind.LANDSCAPE, None),
+        (OutputKind.FANART, None),
+        (OutputKind.LOGO, None),
+    }, "no posters of seasons: the photos have no seasons here"
+    frames = jobs[(OutputKind.SERIES_POSTER, None)].frames
+    assert frames and all(frame.photo for frame in frames)
+    again = ArtworkJob.from_dict(jobs[(OutputKind.SERIES_POSTER, None)].to_dict())
+    assert all(frame.photo for frame in again.frames), "kept as photos in the database"
+
+
+def test_videos_come_before_photos() -> None:
+    _, show = family()
+    jobs = plan_show(show, looks_of(show), STYLES["mosaic"], photos=[photo_look(10)])
+    assert not any(f.photo for job in jobs.values() for f in job.frames)
+
+
+def test_a_photo_is_read_as_a_picture() -> None:
+    job = ArtworkJob(
+        album_id=asset_id(1),
+        kind=OutputKind.SERIES_POSTER,
+        season=None,
+        style_id="mosaic",
+        style_version=STYLES["mosaic"].spec.version,
+        text="Photos",
+        seed=0,
+        frames=(ChosenFrame(asset_id(10), PHOTO_AT, (0.5, 0.5), None),),
+    )
+
+    def no_video(asset: UUID) -> tuple[str, dict[str, str]]:
+        raise AssertionError("a photo is not read as a video")
+
+    read: list[UUID] = []
+
+    def read_photo(asset: UUID) -> Image.Image:
+        read.append(asset)
+        return Image.new("RGB", (600, 400), (120, 160, 200))
+
+    picture = draw(job, STYLES, no_video, read_photo=read_photo)
+    assert picture.startswith(b"\xff\xd8") and read == [asset_id(10)]
+    with pytest.raises(ArtworkError):
+        draw(job, STYLES, no_video)

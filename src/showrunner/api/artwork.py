@@ -31,6 +31,7 @@ from showrunner.runner import styles as builtin_styles
 from showrunner.store.models import FileRow
 from showrunner.store.registry import Registry
 from showrunner.sync.artwork import looks_of
+from showrunner.sync.slideshow import artwork_frames
 from showrunner.targets.base import JELLYFIN, KODI, FileKind
 
 router = APIRouter()
@@ -297,8 +298,17 @@ async def preview(
 
     show = await build(settings, immich, registry, albums[album_id], row)
     rows = await registry.frame_looks([e.asset_id for e in show.episodes])
-    looks, _ = looks_of(show, rows)
-    if not any(looks.values()):
+    looks, waiting = looks_of(show, rows)
+    photos = []
+    if not any(looks.values()) and not waiting:
+        # An album of photos only: its pictures are drawn from its photos (D-114).
+        async with immich(settings.immich_api_key.get_secret_value()) as client:
+            try:
+                assets = [photo async for photo in client.album_photos(album_id)]
+            except ImmichError as exc:
+                raise ApiError(502, "immich_error") from exc
+        photos = artwork_frames(assets, await registry.photo_looks([a.id for a in assets]))
+    if not any(looks.values()) and not photos:
         raise ApiError(409, "artwork_not_ready")
     jobs = plan_show(
         show,
@@ -307,6 +317,7 @@ async def preview(
         choice.seed,
         seeds=choice.slot_seeds,
         season_posters=show.seasons != (SINGLE_SEASON,),
+        photos=photos,
     )
     if slot is not None:
         keys = [slot]

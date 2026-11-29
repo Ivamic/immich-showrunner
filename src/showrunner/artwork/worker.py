@@ -17,8 +17,11 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 T = TypeVar("T")
 
@@ -36,6 +39,30 @@ class HttpSource:
     def __call__(self, asset_id: UUID) -> tuple[str, dict[str, str]]:
         path = "original" if self.original else "video/playback"
         return f"{self.api_url}/assets/{asset_id}/{path}", {"x-api-key": self.api_key}
+
+    def read_photo(self, asset_id: UUID) -> Image.Image:
+        """A photo of an album as a picture (PIL): the preview of Immich (1440 px on the long
+        side, upright), as edited there. Raises ArtworkError."""
+        import io
+
+        import httpx2
+        from PIL import Image, UnidentifiedImageError
+
+        from showrunner.artwork.make import ArtworkError
+
+        try:
+            response = httpx2.get(
+                f"{self.api_url}/assets/{asset_id}/thumbnail",
+                params={"size": "preview", "edited": "true"},
+                headers={"x-api-key": self.api_key, "Accept": "image/*"},
+                timeout=60.0,
+                follow_redirects=True,
+            )
+            response.raise_for_status()
+            with Image.open(io.BytesIO(response.content)) as picture:
+                return picture.convert("RGB")
+        except (httpx2.HTTPError, UnidentifiedImageError, OSError) as exc:
+            raise ArtworkError(f"the photo {asset_id} could not be read: {exc}") from exc
 
 
 # --- in the worker ------------------------------------------------------------------------
@@ -70,7 +97,7 @@ def draw_task(job: dict[str, Any], source: HttpSource) -> bytes:
     from showrunner.artwork.jobs import ArtworkJob
     from showrunner.artwork.make import draw
 
-    return draw(ArtworkJob.from_dict(job), _styles(), source)
+    return draw(ArtworkJob.from_dict(job), _styles(), source, read_photo=source.read_photo)
 
 
 def preview_task(jobs: list[dict[str, Any]], source: HttpSource) -> list[bytes]:
@@ -78,7 +105,9 @@ def preview_task(jobs: list[dict[str, Any]], source: HttpSource) -> list[bytes]:
     from showrunner.artwork.jobs import ArtworkJob
     from showrunner.artwork.make import draw_small
 
-    return draw_small([ArtworkJob.from_dict(j) for j in jobs], _styles(), source)
+    return draw_small(
+        [ArtworkJob.from_dict(j) for j in jobs], _styles(), source, read_photo=source.read_photo
+    )
 
 
 @cache

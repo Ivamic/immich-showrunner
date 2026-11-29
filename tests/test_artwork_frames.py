@@ -10,6 +10,7 @@ import threading
 from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
+from uuid import UUID
 
 import av
 import numpy as np
@@ -19,9 +20,11 @@ from PIL import Image, ImageDraw, ImageFilter
 from showrunner.artwork.faces import Face, FaceDetector
 from showrunner.artwork.focus import focus, salient_point
 from showrunner.artwork.frames import FrameError, grab, points, seconds, trim_bars
+from showrunner.artwork.make import ArtworkError
 from showrunner.artwork.paint import cover
 from showrunner.artwork.quality import assess
 from showrunner.artwork.select import FrameLook, choose, likeness, look
+from showrunner.artwork.worker import HttpSource
 
 PORTRAIT = Path(__file__).parent / "data" / "portrait.jpg"
 COLORS = [(220, 40, 40), (40, 200, 40), (40, 40, 220), (220, 220, 40)]
@@ -111,6 +114,32 @@ def test_frames_come_from_their_time_over_http(served: str) -> None:
     for g, color in zip(grabs, COLORS, strict=True):
         assert _near(_color(g.image), color), (g.at, _color(g.image))
         assert g.image.size == (320, 180), "the black bars are cut off"
+
+
+def test_a_photo_is_read_from_its_preview_as_edited(tmp_path: Path) -> None:
+    """A photo of an album as a frame (D-114): the preview of Immich, as edited there."""
+    picture = tmp_path / "preview.webp"
+    Image.new("RGB", (64, 48), COLORS[2]).save(picture, "WEBP")
+    asked: list[str] = []
+
+    class Preview(RangeHandler):
+        file = picture
+
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            super().do_GET()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Preview)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        api = f"http://127.0.0.1:{server.server_address[1]}/api"
+        image = HttpSource(api, "secret", original=True).read_photo(UUID(int=7))
+        assert image.size == (64, 48) and _color(image) == pytest.approx(COLORS[2], abs=12)
+        assert asked == [f"/api/assets/{UUID(int=7)}/thumbnail?size=preview&edited=true"]
+        with pytest.raises(ArtworkError):
+            HttpSource(api, "wrong", original=True).read_photo(UUID(int=7))
+    finally:
+        server.shutdown()
 
 
 def test_the_same_time_gives_the_same_frame(video: Path) -> None:

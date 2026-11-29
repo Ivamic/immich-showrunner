@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 VideoSource = Callable[[UUID], tuple[str, Mapping[str, str]]]
 """The URL of a video and the headers to read it with."""
+PhotoReader = Callable[[UUID], Image.Image]
+"""A photo of the album as a picture, upright and as edited in Immich. Raises ArtworkError."""
 
 
 @dataclass(frozen=True)
@@ -55,8 +57,10 @@ def draw(
     styles: Mapping[str, Style],
     source: VideoSource,
     cache: FrameCache | None = None,
+    read_photo: PhotoReader | None = None,
 ) -> bytes:
-    """The picture of a job, encoded. Blocking: run it in a worker thread."""
+    """The picture of a job, encoded. Blocking: run it in a worker thread. The photos among its
+    frames are read with `read_photo`."""
     style = styles.get(job.style_id)
     if style is None:
         raise ArtworkError(f"there is no style {job.style_id!r}")
@@ -65,7 +69,13 @@ def draw(
     if job.frames:
         missing: dict[UUID, set[float]] = {}
         for chosen in job.frames:
-            if (chosen.asset_id, chosen.at) not in images:
+            if (chosen.asset_id, chosen.at) in images:
+                continue
+            if chosen.photo:
+                if read_photo is None:
+                    raise ArtworkError(f"the photo {chosen.asset_id} can not be read here")
+                images[(chosen.asset_id, chosen.at)] = read_photo(chosen.asset_id)
+            else:
                 missing.setdefault(chosen.asset_id, set()).add(chosen.at)
         for asset_id, times in missing.items():
             url, headers = source(asset_id)
@@ -89,13 +99,14 @@ def draw_small(
     styles: Mapping[str, Style],
     source: VideoSource,
     long_side: int = 640,
+    read_photo: PhotoReader | None = None,
 ) -> list[bytes]:
     """Several pictures for a look on the page: drawn as usual, then made small (JPEG, or PNG
     for a logo). Blocking: run it in a worker thread."""
     cache: FrameCache = {}
     out: list[bytes] = []
     for job in jobs:
-        with Image.open(io.BytesIO(draw(job, styles, source, cache))) as picture:
+        with Image.open(io.BytesIO(draw(job, styles, source, cache, read_photo))) as picture:
             picture.load()
             small = picture.copy()
         small.thumbnail((long_side, long_side), Image.Resampling.LANCZOS)

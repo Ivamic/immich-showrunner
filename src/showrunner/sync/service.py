@@ -30,7 +30,12 @@ from showrunner.sync.executor import (
     empty_trash,
 )
 from showrunner.sync.plan import Action, ActionType, Plan, make_plan
-from showrunner.sync.slideshow import PhotoReport, SlideshowContext, look_at_photos
+from showrunner.sync.slideshow import (
+    PhotoReport,
+    SlideshowContext,
+    artwork_frames,
+    look_at_photos,
+)
 from showrunner.sync.specials import RenderError, SpecialsContext, plan_specials
 from showrunner.targets.base import SLIDESHOWS, DesiredFile, FileKind, ImageSource, Target
 
@@ -318,15 +323,6 @@ async def sync_outputs(
     frames of their videos. With `slideshow`, the photos of the albums read are looked at."""
     writes = any(output.executor is not None for output in outputs)
     view = await read_immich(immich, registry, options, full=full, record_shows=writes)
-    if artwork is not None and writes:
-        view.artwork = await plan_artwork(view.shows, registry, artwork)
-        if view.artwork.looked or view.artwork.unreadable:
-            log.info(
-                "artwork: looked at %d videos (%d could not be read); %d shows wait for more",
-                view.artwork.looked,
-                view.artwork.unreadable,
-                len(view.artwork.waiting),
-            )
     if slideshow is not None and writes:
         albums = [album for album in view.read if album.id not in view.hidden]
         view.photos = await look_at_photos(immich, albums, registry, slideshow)
@@ -347,6 +343,21 @@ async def sync_outputs(
                 "slideshows: %d photos came as previews of Immich, not in full size; turn on "
                 "full-size images in the image settings of Immich for HEIC and RAW photos",
                 view.photos.previews,
+            )
+    if artwork is not None and writes:
+        # After the photos are looked at: an album of photos only is drawn from its photos.
+        frames = {
+            album: artwork_frames(assets, await registry.photo_looks([a.id for a in assets]))
+            for album, assets in view.photos.photos.items()
+            if assets
+        }
+        view.artwork = await plan_artwork(view.shows, registry, artwork, frames)
+        if view.artwork.looked or view.artwork.unreadable:
+            log.info(
+                "artwork: looked at %d videos (%d could not be read); %d shows wait for more",
+                view.artwork.looked,
+                view.artwork.unreadable,
+                len(view.artwork.waiting),
             )
     if slideshow is not None and specials is not None and writes:
         view.shows = await plan_specials(view.shows, view.photos, registry, specials)

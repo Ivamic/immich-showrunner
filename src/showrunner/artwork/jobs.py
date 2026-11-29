@@ -30,6 +30,9 @@ SHOW_OUTPUTS = (
 )
 FANART_SEED = 7919
 """The backdrop takes another choice of frames than the poster, so the two differ."""
+PHOTO_AT = -1.0
+"""The time of a "frame" that is a photo of the album, not a frame of a video: an album with
+photos only is drawn from its photos (D-114)."""
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,11 @@ class ChosenFrame:
     @classmethod
     def of(cls, look: FrameLook) -> ChosenFrame:
         return cls(UUID(look.asset_id), look.at, look.point, look.region)
+
+    @property
+    def photo(self) -> bool:
+        """A photo of the album, read as a picture, not a frame of a video."""
+        return self.at == PHOTO_AT
 
 
 @dataclass(frozen=True)
@@ -158,11 +166,16 @@ def plan_show(
     *,
     seeds: Mapping[str, int] | None = None,
     season_posters: bool = True,
+    photos: Sequence[FrameLook] = (),
 ) -> dict[ArtworkKey, ArtworkJob]:
     """The pictures of a show. `looks` must cover its videos; a video without frames (one that
-    could not be read) is left out. A show without any frame gets no pictures. `seeds` gives a
-    picture other frames than the rest (by its slot key)."""
+    could not be read) is left out. Without any frame of a video the pictures are drawn from
+    `photos` (at `PHOTO_AT`), without posters of seasons; a show with neither gets no pictures.
+    `seeds` gives a picture other frames than the rest (by its slot key)."""
     every = [look for episode in show.episodes for look in looks.get(episode.asset_id, ())]
+    from_photos = not every
+    if from_photos:
+        every = list(photos)
     if not every:
         return {}
     limit = style.spec.max_frames
@@ -190,7 +203,7 @@ def plan_show(
     job(OutputKind.LANDSCAPE, None, title, every, seed)
     job(OutputKind.FANART, None, "", every, seed + FANART_SEED)
     job(OutputKind.LOGO, None, title, [], seed)  # only the title
-    if season_posters:
+    if season_posters and not from_photos:
         for season in show.seasons:
             own = [
                 look

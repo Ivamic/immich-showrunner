@@ -17,6 +17,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from test_artwork_sync import FakeArtwork
 from test_slideshow_photos import FakeSlideshow, jpeg, scene
 
 from fake_immich import FakeImmich, album_id, asset_id
@@ -660,3 +661,32 @@ def test_without_a_trash_a_slideshow_is_removed(tmp_path: Path) -> None:
     )
     executor.apply(gone)
     assert not any(p.is_file() for p in tmp_path.rglob("*.mp4") if "out" in p.parts)
+
+
+@pytest.mark.anyio
+async def test_an_album_of_photos_gets_pictures_from_its_photos(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Without videos the poster, backdrop and logo are drawn from the photos (D-114)."""
+    immich = photo_album(years=(2023,))
+    out = tmp_path / "out"
+    out.mkdir()
+    art = FakeArtwork()
+    async with immich.client() as client:
+        (report,) = await sync_outputs(
+            immich=client,
+            registry=Registry(session),
+            outputs=[Output(JellyfinLayout(), Executor(out, [PurePosixPath("/mnt/immich")]))],
+            options=OPTIONS,
+            full=False,
+            artwork=art,
+            slideshow=FakeSlideshow(),
+        )
+    assert report.ok
+    kinds = {job.kind.value for job in art.drawn}
+    assert kinds == {"series_poster", "landscape", "fanart", "logo"}
+    frames = [frame for job in art.drawn for frame in job.frames]
+    assert frames and all(frame.photo for frame in frames)
+    photos = {str(p["id"]) for p in immich.photos[album_id(1)]}
+    assert {str(frame.asset_id) for frame in frames} <= photos
+    assert (out / "Holidays [imm-00000001]" / "folder.jpg").read_bytes().startswith(b"ART ")

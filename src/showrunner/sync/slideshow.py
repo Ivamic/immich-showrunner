@@ -18,13 +18,16 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import UUID
 
+from showrunner.artwork.jobs import PHOTO_AT
+from showrunner.artwork.select import FrameLook
 from showrunner.artwork.worker import ArtworkWorker, photo_look_task, shared_worker
 from showrunner.immich.client import ImmichClient, ImmichError, ImmichUnreachableError
 from showrunner.immich.models import Album, Asset
+from showrunner.slideshow.content import is_junk
 from showrunner.slideshow.embed import unpack
 from showrunner.slideshow.models import CLIP, ensure
 from showrunner.slideshow.photos import PhotoError, PhotoLook, look_version
@@ -210,6 +213,19 @@ def plan_inputs(photos: Sequence[Asset], rows: Mapping[UUID, PhotoLookRow]) -> l
     return result
 
 
+def artwork_frames(photos: Sequence[Asset], rows: Mapping[UUID, PhotoLookRow]) -> list[FrameLook]:
+    """The photos of an album as frames for its pictures (D-114), when it has no videos to draw
+    them from: those looked at, without screenshots and documents (as slideshows leave them
+    out), at `PHOTO_AT`."""
+    frames: list[FrameLook] = []
+    for photo in plan_inputs(photos, rows):
+        frame = photo.look.frame
+        if photo.embedding is not None and not frame.faces and is_junk(photo.embedding):
+            continue
+        frames.append(replace(frame, at=PHOTO_AT))
+    return frames
+
+
 def photo_key(photo: Asset) -> str:
     """What the look of a photo is kept for: its file, and its edit in Immich when it has one
     (the thumbhash changes with each edit and comes back when the edit is undone)."""
@@ -233,4 +249,4 @@ def _is_preview(look: PhotoLook, photo: Asset) -> bool:
     return side > 0 and look.given_side < side * PREVIEW_SHARE
 
 
-__all__ = ["PhotoReport", "SlideshowContext", "look_at_photos", "plan_inputs"]
+__all__ = ["PhotoReport", "SlideshowContext", "artwork_frames", "look_at_photos", "plan_inputs"]
