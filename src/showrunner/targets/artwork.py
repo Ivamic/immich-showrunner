@@ -55,9 +55,11 @@ def picture_files(
                 path=root / POSTER_NAME,
                 kind=FileKind.IMAGE,
                 album_id=show.album_id,
-                # Another cover is another asset; a new preview of the same asset is not worth
-                # a download on every pass.
-                image=ImageSource(show.cover_asset_id, str(show.cover_asset_id)),
+                # Another cover is another asset, or the same photo edited in Immich; a new
+                # preview of the same asset is not worth a download on every pass.
+                image=ImageSource(
+                    show.cover_asset_id, show.cover_version or str(show.cover_asset_id)
+                ),
             )
         )
     return files

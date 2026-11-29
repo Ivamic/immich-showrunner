@@ -184,6 +184,40 @@ async def test_new_preview_in_immich_is_downloaded_again(session: AsyncSession, 
 
 
 @needs_links
+async def test_cover_photo_edited_in_immich_is_downloaded_again(
+    session: AsyncSession, out: Path
+) -> None:
+    """A photo as the cover: turned in Immich, the poster is taken again, edited (D-114)."""
+    immich = FakeImmich()
+    album = immich.add_album(1, "Family")
+    immich.add_video(album, 1, "2024-01-05T12:00:00")
+    cover = immich.add_photo(album, 2, "2024-01-05T13:00:00", webp_picture())
+    immich.albums[album]["albumThumbnailAssetId"] = str(cover)
+    await sync(immich, session, out)
+    assert (out / POSTER).read_bytes().startswith(JPEG_START)
+
+    # Nothing changed: the poster is not taken again.
+    immich.requests.clear()
+    assert (await sync(immich, session, out)).plan.is_empty
+    assert downloads(immich) == []
+
+    immich.edit_photo(album, 2, b"JPEG photo, turned", thumbhash="turned")
+    report = await sync(immich, session, out)
+    assert report.replaced == 1
+    assert (out / POSTER).read_bytes() == b"JPEG photo, turned"
+
+
+@needs_links
+async def test_cover_that_immich_does_not_give_keeps_the_poster(
+    session: AsyncSession, out: Path
+) -> None:
+    immich, _ = immich_with_one_video(cover=True)  # asset 99 is in no album of the fake
+    await sync(immich, session, out)
+    assert (out / POSTER).read_bytes() == f"JPEG {asset_id(99)} cover".encode()
+    assert (await sync(immich, session, out)).plan.is_empty
+
+
+@needs_links
 async def test_a_picture_replaced_by_hand_stays(session: AsyncSession, out: Path) -> None:
     immich, album = immich_with_one_video()
     await sync(immich, session, out)

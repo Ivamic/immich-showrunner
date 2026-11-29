@@ -171,6 +171,13 @@ class FakeImmich:
                 else f"JPEG {asset} {version}".encode()
             )
             return httpx2.Response(200, content=body, headers={"content-type": self.preview_type})
+        if path.startswith("/api/assets/") and path.count("/") == 3:
+            asset = path.split("/")[3]
+            for item in (
+                a for group in (*self.photos.values(), *self.videos.values()) for a in group
+            ):
+                if item["id"] == asset:
+                    return httpx2.Response(200, json=item)
         if path == "/api/search/metadata":
             body = json.loads(request.content)
             album = UUID(body["albumIds"][0])

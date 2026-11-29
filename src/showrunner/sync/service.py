@@ -16,7 +16,7 @@ from showrunner.immich.client import (
     ImmichError,
     ImmichUnreachableError,
 )
-from showrunner.immich.models import Album
+from showrunner.immich.models import Album, Asset
 from showrunner.model.naming import show_folder_name
 from showrunner.model.show import Options, SeasonMode, Show, Skipped, build_show
 from showrunner.store.registry import Registry
@@ -165,6 +165,7 @@ async def read_immich(
             replace(options, season_mode=mode),
             await registry.episode_edits(album.id) if row is not None else {},
             Registry.show_edit(row) if row is not None else None,
+            cover=await _cover(immich, album, videos),
         )
         view.skipped.extend((album.album_name, item) for item in show.skipped)
         for episode in show.episodes:
@@ -530,6 +531,25 @@ async def _with_videos(
 def _year_of(action: Action) -> int:
     video = action.desired.video if action.desired is not None else None
     return video.special.year if video is not None else 0
+
+
+async def _cover(immich: ImmichClient, album: Album, videos: list[Asset]) -> Asset | None:
+    """The asset of the cover of the album, for the version of the poster: one of its videos, or
+    else asked of Immich (a photo, which may have been edited there). None when Immich does not
+    give it: the poster then keeps the version by the id of the asset."""
+    cover_id = album.album_thumbnail_asset_id
+    if cover_id is None:
+        return None
+    found = next((video for video in videos if video.id == cover_id), None)
+    if found is not None:
+        return found
+    try:
+        return await immich.asset(cover_id)
+    except (ImmichUnreachableError, ImmichAuthError):
+        raise
+    except ImmichError as exc:
+        log.info("the cover %s of album %s was not read: %s", cover_id, album.id, exc)
+        return None
 
 
 def _unchanged(album: Album, updated_at: object, assets_modified_at: object) -> bool:

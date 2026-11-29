@@ -136,6 +136,8 @@ class Show:
     skipped: tuple[Skipped, ...] = field(default=())
     # The asset whose picture is the cover of the album, if it has one.
     cover_asset_id: UUID | None = None
+    # Changes when the cover changes: another asset, or the same photo edited in Immich (D-114).
+    cover_version: str = ""
     album_name: str = ""
     # Videos the user hid on the page.
     hidden: tuple[Episode, ...] = ()
@@ -181,9 +183,11 @@ def build_show(
     options: Options,
     edits: Mapping[UUID, EpisodeEdit] | None = None,
     show_edit: ShowEdit | None = None,
+    cover: Asset | None = None,
 ) -> Show:
     """Turn the videos of an album into the episodes of a show, in the order of filming, with
-    the edits of the user on top."""
+    the edits of the user on top. `cover`: the asset of the cover of the album when it is not one
+    of `assets` (a photo), for the version of the poster."""
     edits = edits or {}
     skipped: list[Skipped] = []
     drafts: list[tuple[Asset, PurePosixPath, str]] = []
@@ -192,6 +196,8 @@ def build_show(
         if asset.id in seen:
             continue
         seen.add(asset.id)
+        if asset.id == album.album_thumbnail_asset_id:
+            cover = asset
         reason = skip_reason(asset)
         target = None if reason else map_path(asset.original_path, options.path_mappings)
         extension = file_extension(asset.original_path)
@@ -268,10 +274,22 @@ def build_show(
         episodes=tuple(episodes),
         skipped=tuple(skipped),
         cover_asset_id=album.album_thumbnail_asset_id,
+        cover_version=cover_version(album.album_thumbnail_asset_id, cover),
         album_name=album_name,
         hidden=tuple(hidden),
         season_mode=options.season_mode,
     )
+
+
+def cover_version(cover_id: UUID | None, cover: Asset | None) -> str:
+    """The version of the poster taken from the cover of the album: the id of the asset, and for
+    a photo edited in Immich (turned, cropped) also its thumbhash, which changes with each edit.
+    A cover that was never edited keeps the version it had before edits were known."""
+    if cover_id is None:
+        return ""
+    if cover is not None and cover.is_edited:
+        return f"{cover_id}/{cover.thumbhash or 'edited'}"
+    return str(cover_id)
 
 
 def _naive(value: datetime) -> datetime:

@@ -174,11 +174,12 @@ class ImmichClient:
 
     async def preview(self, asset_id: UUID) -> bytes:
         """The preview picture of an asset: the same picture Immich shows, as JPEG even when
-        Immich makes its previews in another format."""
+        Immich makes its previews in another format. A photo edited in Immich (turned, cropped)
+        comes edited; Immich gives the same picture for the others."""
         response = await self._request(
             "GET",
             f"/assets/{asset_id}/thumbnail",
-            params={"size": "preview"},
+            params={"size": "preview", "edited": "true"},
             headers={"Accept": "image/*"},
         )
         return await _jpeg(response, f"the preview of asset {asset_id}")
@@ -231,6 +232,11 @@ class ImmichClient:
             "GET", f"/people/{person_id}/thumbnail", headers={"Accept": "image/*"}
         )
         return await _jpeg(response, f"the picture of person {person_id}")
+
+    async def asset(self, asset_id: UUID) -> Asset:
+        """One asset, a photo or a video."""
+        response = await self._request("GET", f"/assets/{asset_id}")
+        return Asset.model_validate(response.json())
 
     async def album_videos(self, album_id: UUID) -> AsyncIterator[Asset]:
         """The videos of an album, with their descriptions and the people that the user of the
