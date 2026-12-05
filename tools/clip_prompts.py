@@ -2,18 +2,15 @@
 """Make src/showrunner/slideshow/prompts.json: CLIP embeddings of the words slideshows compare
 photos with (a screenshot, a document… against people, a beach…).
 
-The app has only the image half of CLIP; the text half is needed once, here. OpenCV 4 reads the
-text model but gives the same vector for every text, so ONNX Runtime runs it, in a container
-without a network (ONNX Runtime sends telemetry to Microsoft unless told not to). The text model
-and its tokenizer come from the same revision as the image model (`showrunner.slideshow.models`):
+The app has only the image half of CLIP; the text half is needed once, here. It runs in OpenCV 5
+(OpenCV 4 read the text model but gave the same vector for every text), the same OpenCV as the
+app, so no ONNX Runtime and no container are needed. The text model and its tokenizer come from the
+same revision as the image model (`showrunner.slideshow.models`), checked by their SHA-256:
 
     B=https://huggingface.co/immich-app/ViT-B-32__laion2b-s34b-b79k/resolve/19a057a0fb927cf239541300e74237cd56c7ffe2/textual
-    curl -L -o textual.onnx $B/model.onnx && curl -L -o tokenizer.json $B/tokenizer.json
-    docker run --rm -v "$PWD/pkgs:/p" python:3.12-slim \\
-        pip install --target /p onnxruntime==1.31.1 tokenizers==0.22.1 numpy
-    docker run --rm --network none -e ORT_DISABLE_TELEMETRY=1 -e PYTHONPATH=/p \\
-        -v "$PWD/pkgs:/p" -v "$PWD:/m" -v "$PWD/tools:/t" -v "$PWD/src:/s" \\
-        python:3.12-slim python /t/clip_prompts.py /m /s
+    curl -L -o models/textual.onnx $B/model.onnx
+    curl -L -o models/tokenizer.json $B/tokenizer.json
+    uv run --with tokenizers==0.22.1 python tools/clip_prompts.py models src
 """
 
 from __future__ import annotations
@@ -21,17 +18,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import sys
 from pathlib import Path
 
-os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # before onnxruntime is imported
-
+import cv2
 import numpy as np
-import onnxruntime  # type: ignore[import-not-found]
 from tokenizers import Tokenizer  # type: ignore[import-not-found]
 
 TEXT_MODEL_SHA256 = "48c25be37b352398f2533c9426dab6f9340535e14e46f884cc894236a5060722"
+TOKENIZER_SHA256 = "6d9109cc838977f3ca94a379eec36aecc7c807e1785cd729660ca2fc0171fb35"
 IMAGE_MODEL = "clip-vit-b-32-laion2b@b9ce24b91a8c"
 CONTEXT = 77
 
@@ -81,12 +76,13 @@ PROMPTS: dict[str, list[str]] = {
 
 def main(models: Path, src: Path) -> None:
     text_model = models / "textual.onnx"
-    digest = hashlib.sha256(text_model.read_bytes()).hexdigest()
-    if digest != TEXT_MODEL_SHA256:
-        sys.exit(f"{text_model} is not the text model: sha256 {digest}")
-    tokenizer = Tokenizer.from_file(str(models / "tokenizer.json"))
-    session = onnxruntime.InferenceSession(str(text_model), providers=["CPUExecutionProvider"])
-    name = session.get_inputs()[0].name
+    tokenizer_file = models / "tokenizer.json"
+    for path, expected in ((text_model, TEXT_MODEL_SHA256), (tokenizer_file, TOKENIZER_SHA256)):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != expected:
+            sys.exit(f"{path} is not the file of the model: sha256 {digest}")
+    tokenizer = Tokenizer.from_file(str(tokenizer_file))
+    net = cv2.dnn.readNetFromONNX(str(text_model), cv2.dnn.ENGINE_OPENCV)
     entries: list[dict[str, str]] = []
     rows: list[np.ndarray] = []
     for group, texts in PROMPTS.items():
@@ -95,7 +91,8 @@ def main(models: Path, src: Path) -> None:
             ids = tokenizer.encode(text).ids[:CONTEXT]
             tokens = np.zeros((1, CONTEXT), np.int32)
             tokens[0, : len(ids)] = ids
-            vector = np.asarray(session.run(None, {name: tokens})[0], dtype=np.float32).reshape(-1)
+            net.setInput(tokens)
+            vector = np.asarray(net.forward(), dtype=np.float32).reshape(-1)
             vector /= np.linalg.norm(vector)
             rows.append(vector)
             entries.append(
@@ -111,7 +108,7 @@ def main(models: Path, src: Path) -> None:
         sys.exit(f"two texts got the same vector (similarity {float(alike.max()):.3f})")
     target = src / "showrunner" / "slideshow" / "prompts.json"
     data = {"model": IMAGE_MODEL, "prompts": entries}
-    target.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    target.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {len(entries)} prompts to {target}; most alike pair {float(alike.max()):.3f}")
 
 
