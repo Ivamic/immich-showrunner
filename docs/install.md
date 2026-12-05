@@ -305,9 +305,11 @@ placed after that season. An album of photos only becomes a show of slideshows o
   from above; wistful and solemn only when you choose them for an album); the photos change on the beats. The music is named in the description of every
   slideshow and, unless you switch it off, in its end credits. The rights to music you add are yours.
 - **Downloads on first use**: an image model (CLIP, 351 MB, MIT) from Hugging Face, to tell what a
-  photo shows, and the music set (213 MB) from a release of this project, both into the data
-  volume of the app and checked by SHA-256. Without a network, slideshows are made without them. Your
-  photos never leave the server.
+  photo shows, a music model (Beat This!, 191 MB, MIT) from Hugging Face, to find the beats and
+  bars of a piece, and the music set (213 MB) from a release of this project, all into the data
+  volume of the app and checked by SHA-256. Without a network, slideshows are made without them
+  (the beats are then found by a simpler way, and again with the model once it is there). Your
+  photos and music never leave the server.
 - **Time**: drawing takes a minute or two for a few minutes of video, on two threads. The first
   time, a large library takes hours: slideshows appear one by one, the newest years first. A slideshow
   is drawn again when its photos, its music or the style of the album change; the one drawn before
@@ -367,8 +369,8 @@ the sync with `--force`.
 - It never opens, changes, moves or removes a file of the Immich library; the library is not even
   mounted into its container.
 - When Immich does not answer, nothing is removed.
-- With slideshows on, it downloads an image model from Hugging Face and the music set from this
-  project's releases, once. It sends nothing about your library anywhere.
+- With slideshows on, it downloads an image model and a music model from Hugging Face and the
+  music set from this project's releases, once. It sends nothing about your library anywhere.
 - The folder of a show keeps its name when the album is renamed; the title changes in the media
   server.
   Watched marks survive renaming, new videos in the middle of an album, episodes moved on the

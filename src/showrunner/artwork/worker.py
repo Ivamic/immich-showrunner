@@ -159,11 +159,17 @@ def render_task(
     return {"frames": done.frames, "seconds": done.seconds, "elapsed": done.elapsed}
 
 
-def music_task(path: str) -> dict[str, Any]:
-    """The analysis of a piece of music, as kept. Raises MusicError."""
+def music_task(path: str, beat_model: tuple[str, str, str] | None = None) -> dict[str, Any]:
+    """The analysis of a piece of music, as kept. `beat_model`: the id, the model file and the
+    filterbank of Beat This!. The model is loaded for each piece (seconds, against tens for
+    looking at it) and not kept, as the same worker draws slideshows. Raises MusicError."""
+    from showrunner.slideshow.beats import BeatTracker
     from showrunner.slideshow.music import analyse
 
-    return analyse(Path(path)).to_dict()
+    if beat_model is None:
+        return analyse(Path(path)).to_dict()
+    model_id, model, filterbank = beat_model
+    return analyse(Path(path), BeatTracker(Path(model), Path(filterbank)), model_id).to_dict()
 
 
 # --- in the app ---------------------------------------------------------------------------

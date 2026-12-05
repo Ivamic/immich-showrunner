@@ -52,6 +52,26 @@ CLIP = ModelFile(
     license="MIT",
 )
 
+BEAT_THIS_REVISION = "https://huggingface.co/musetric/beat-this-onnx/resolve/25308706dda545c0d5950065bb0604ad71bcf1f5"
+BEAT_THIS = ModelFile(
+    name="beat-this",
+    file="beat_this.onnx",
+    # Beat This! (JKU Linz), checkpoint final0, exported to ONNX for windows of 1500 frames.
+    url=f"{BEAT_THIS_REVISION}/beat_this.onnx",
+    size=190_649_026,
+    sha256="1337dc6c21257ed6b803418efc320df42b5d8eb296ef16648ef60457cd4b9e55",
+    license="MIT",
+)
+BEAT_THIS_MELS = ModelFile(
+    name="beat-this",
+    file="mel-filterbank.bin",
+    # The mel filterbank of the authors' spectrogram (torchaudio's, slaney), 513 x 128 float32.
+    url=f"{BEAT_THIS_REVISION}/mel-filterbank.bin",
+    size=262_656,
+    sha256="1ee975d96f44ccf2c3bfe37825c1c1f0b089f5703c7a12a84b1f0a3bce004533",
+    license="MIT",
+)
+
 _failed_at: dict[str, float] = {}
 
 
@@ -83,13 +103,13 @@ async def ensure(
     if found is not None:
         return found
     now = time.monotonic() if clock is None else clock
-    failed = _failed_at.get(model.name)
+    failed = _failed_at.get(model.id)
     if failed is not None and now - failed < RETRY_AFTER_S:
         return None
     try:
         path = await _download(model, data_dir, transport)
     except (httpx2.HTTPError, OSError, ValueError) as exc:
-        _failed_at[model.name] = now
+        _failed_at[model.id] = now
         log.warning(
             "the model %s could not be downloaded, slideshows go on without it and it is tried "
             "again in an hour: %s",
@@ -97,7 +117,7 @@ async def ensure(
             exc,
         )
         return None
-    _failed_at.pop(model.name, None)
+    _failed_at.pop(model.id, None)
     return path
 
 
@@ -107,7 +127,13 @@ async def _download(
     path = model_path(model, data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f".{path.name}.part")
-    log.info("downloading the model %s (%d MB, %s)", model.name, model.size >> 20, model.license)
+    log.info(
+        "downloading the model %s, %s (%d MB, %s)",
+        model.name,
+        model.file,
+        model.size >> 20,
+        model.license,
+    )
     digest = hashlib.sha256()
     size = 0
     try:

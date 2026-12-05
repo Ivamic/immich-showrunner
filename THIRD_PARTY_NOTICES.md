@@ -104,6 +104,22 @@ OpenCLIP ViT-B/32 trained on LAION-2B
 licensed under the MIT License. `src/showrunner/slideshow/prompts.json` holds embeddings of a few
 English phrases made once with the text half of the same model (see `tools/clip_prompts.py`).
 
+## Beat This! model for slideshows
+
+Not part of the image: downloaded on first use from a fixed revision of
+[`musetric/beat-this-onnx`](https://huggingface.co/musetric/beat-this-onnx) (an ONNX export of the
+checkpoint `final0`, with the mel filterbank of its spectrogram) into the data volume of the app,
+and checked by SHA-256. [Beat This!](https://github.com/CPJKU/beat_this) — beat and downbeat
+tracking by Francesco Foscarin, Jan Schlüter and Gerhard Widmer (ISMIR 2024). Code and weights:
+Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria. Licensed under the
+MIT License.
+
+The beats and bars are decoded from the output of the model by a dynamic Bayesian network written
+after `DBNDownBeatTrackingProcessor` of [madmom](https://github.com/CPJKU/madmom) (Copyright (c)
+2012-2014 Department of Computational Perception, Johannes Kepler University, Linz, Austria and
+Austrian Research Institute for Artificial Intelligence (OFAI), Vienna, Austria; BSD 2-Clause
+License), in `src/showrunner/slideshow/dbn.py`.
+
 ## Portrait in the tests
 
 `tests/data/portrait.jpg` is a reduced copy of

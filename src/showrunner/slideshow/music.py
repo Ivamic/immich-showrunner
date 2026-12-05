@@ -3,10 +3,11 @@
 ends, how loud it is, its tempo, beats and bars, its louder and quieter parts, its key and the
 mood that follows from them.
 
-No model is needed (D-099): the beats are found the classic way — an envelope of the attacks,
-the tempo by its autocorrelation, the beats by dynamic programming (Ellis, 2007), the first beat
-of the bar by where the low notes fall. Loudness is measured by the ebur128 filter of FFmpeg
-(EBU R128, through PyAV). Blocking: run it in the worker."""
+The beats and the first beats of the bars are found by Beat This! (`beats.py`) when its model
+is there. Without it, or when it hears too few beats, they are found the classic way (D-099): an
+envelope of the attacks, the tempo by its autocorrelation, the beats by dynamic programming (Ellis,
+2007), the first beat of the bar by where the low notes fall. Loudness is measured by the ebur128
+filter of FFmpeg (EBU R128, through PyAV). Blocking: run it in the worker."""
 
 from __future__ import annotations
 
@@ -15,13 +16,16 @@ import math
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import av
 import av.filter
 import numpy as np
 
-ANALYSIS_VERSION = 2
+if TYPE_CHECKING:
+    from showrunner.slideshow.beats import BeatTracker
+
+ANALYSIS_VERSION = 3
 """Raised when music is looked at differently, so kept analyses are made again."""
 MIN_SECONDS, MAX_SECONDS = 30.0, 15 * 60.0
 MAX_BYTES = 50 * 1024 * 1024
@@ -34,6 +38,8 @@ TEMPO_PRIOR = 110.0
 """Tempos near this are preferred when the music could be read at half or twice the speed."""
 TIGHTNESS = 100.0
 SECTION_MIN_SECONDS = 12.0
+MIN_BEATS = 8
+"""A model that hears fewer beats than this in a piece is not believed."""
 
 MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
@@ -71,6 +77,9 @@ class MusicAnalysis:
     mood: str
     """"calm", "wistful", "bright" or "upbeat" (D-100); "solemn" and "cinematic" are only ever
     given by hand."""
+    beat_model: str = ""
+    """The model the beats were looked for with (`ModelFile.id`); "" when there was none, and the
+    piece is looked at again when there is."""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -91,8 +100,9 @@ class MusicAnalysis:
         return cls(**fields)
 
 
-def analyse(path: Path) -> MusicAnalysis:
-    """Look at a piece of music. Raises MusicError."""
+def analyse(path: Path, tracker: BeatTracker | None = None, tracker_id: str = "") -> MusicAnalysis:
+    """Look at a piece of music, its beats by `tracker` (the model `tracker_id`) when given.
+    Raises MusicError."""
     try:
         size = path.stat().st_size
     except OSError as exc:
@@ -112,10 +122,18 @@ def analyse(path: Path) -> MusicAnalysis:
         raise MusicError("it is mostly silence")
     spectrum = magnitudes(mono)
     flux, low = onset_envelopes(spectrum)
-    tempo = estimate_tempo(flux)
-    beats = track_beats(flux, tempo)
-    beats = beats[(beats >= start - 0.05) & (beats <= end)]
-    meter, downbeats = find_downbeats(beats, low)
+    heard = tracker.track(decode(path, RATE, None).mean(axis=0)) if tracker else None
+    if heard is not None:
+        beats = heard.beats[(heard.beats >= start - 0.05) & (heard.beats <= end)]
+        downbeats = heard.downbeats[(heard.downbeats >= start - 0.05) & (heard.downbeats <= end)]
+    if heard is not None and len(beats) >= MIN_BEATS:
+        tempo = 60 / float(np.median(np.diff(beats)))
+        meter = heard.meter
+    else:
+        tempo = estimate_tempo(flux)
+        beats = track_beats(flux, tempo)
+        beats = beats[(beats >= start - 0.05) & (beats <= end)]
+        meter, downbeats = find_downbeats(beats, low)
     energy = energy_per_second(mono)
     sections = find_sections(spectrum, downbeats, start, end)
     key, mode = estimate_key(spectrum)
@@ -135,19 +153,22 @@ def analyse(path: Path) -> MusicAnalysis:
         key=key,
         mode=mode,
         mood=mood_of(tempo, mean_energy - loudness, mode),
+        beat_model=tracker_id if tracker else "",
     )
 
 
 # --- reading ----------------------------------------------------------------------------------
 
 
-def decode(path: Path, rate: int, layout: str) -> np.ndarray:
-    """The sound of the file as float32, channels by samples. Raises MusicError."""
+def decode(path: Path, rate: int, layout: str | None) -> np.ndarray:
+    """The sound of the file as float32, channels by samples; in the channels of the file when
+    `layout` is None. Raises MusicError."""
     chunks: list[np.ndarray] = []
     try:
         with av.open(str(path)) as file:
             _check_streams(file)
-            resampler = av.AudioResampler(format="fltp", layout=layout, rate=rate)
+            own = file.streams.audio[0].layout.name
+            resampler = av.AudioResampler(format="fltp", layout=layout or own, rate=rate)
             for frame in _frames(file, file.streams.audio[0]):
                 for out in resampler.resample(frame):
                     chunks.append(out.to_ndarray())

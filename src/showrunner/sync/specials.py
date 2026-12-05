@@ -41,6 +41,7 @@ from showrunner.slideshow.library import (
     set_pieces,
     tracks,
 )
+from showrunner.slideshow.models import BEAT_THIS, BEAT_THIS_MELS, ensure
 from showrunner.slideshow.music import MusicAnalysis, MusicError
 from showrunner.slideshow.plan import Clip, plan_album, years
 from showrunner.slideshow.render import RenderError, RenderOptions
@@ -86,13 +87,17 @@ class SpecialsContext:
 
     async def music(self) -> list[Track]:
         """The music slideshows may use: the set (downloaded when missing) and the user's own,
-        each looked at once."""
+        each looked at once; again when the model for the beats comes (downloaded when missing,
+        the classic way without it)."""
         await ensure_set(self.data_dir)
         pieces = set_pieces(self.data_dir) + own_pieces(self.data_dir)
         cache = self.data_dir / "music" / ".analysis"
-        for piece in pending(pieces, cache):
+        model = await ensure(BEAT_THIS, self.data_dir)
+        filterbank = await ensure(BEAT_THIS_MELS, self.data_dir)
+        beat_model = (BEAT_THIS.id, str(model), str(filterbank)) if model and filterbank else None
+        for piece in pending(pieces, cache, beat_model[0] if beat_model else ""):
             try:
-                data = await self.worker.run(music_task, str(piece.path))
+                data = await self.worker.run(music_task, str(piece.path), beat_model)
                 found = MusicAnalysis.from_dict(data)
                 if found is None:  # pragma: no cover - the worker runs the same code
                     continue

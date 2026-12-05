@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -202,3 +203,18 @@ def test_the_set_credits_cc_by_with_the_licence_and_names_every_piece() -> None:
         if entry["license"].startswith("CC BY"):
             assert entry["license_url"] in piece.credit and "trimmed and faded" in piece.credit
     assert {e["mood"] for e in manifest["tracks"]} >= {"calm", "wistful", "bright", "upbeat"}
+
+
+def test_a_piece_looked_at_without_the_beat_model_is_looked_at_again_with_it(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    old = Piece("own/a", tmp_path / "a.mp3", "a" * 64)
+    new = Piece("own/b", tmp_path / "b.mp3", "b" * 64)
+    bad = Piece("own/c", tmp_path / "c.mp3", "c" * 64)
+    remember(old, cache, analysis())
+    remember(new, cache, replace(analysis(), beat_model="beat-this@1"))
+    remember(bad, cache, MusicError("it is a video, not music"))
+    assert pending([old, new, bad], cache) == [], "no model now: as they are"
+    assert pending([old, new, bad], cache, "beat-this@1") == [old]
+    assert pending([old, new, bad], cache, "beat-this@2") == [old, new], "another model"

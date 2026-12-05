@@ -8,7 +8,13 @@ import av
 import numpy as np
 import pytest
 
-from showrunner.slideshow.music import MusicAnalysis, MusicError, analyse, measure_loudness
+from showrunner.slideshow.beats import Beats
+from showrunner.slideshow.music import (
+    MusicAnalysis,
+    MusicError,
+    analyse,
+    measure_loudness,
+)
 
 RATE = 44100
 C_MAJOR = [
@@ -181,3 +187,42 @@ def test_a_few_damaged_packets_are_skipped_and_many_refused(tmp_path: Path) -> N
     (tmp_path / "ruined.mp3").write_bytes(bytes(ruined))
     with pytest.raises(MusicError):
         analyse(tmp_path / "ruined.mp3")
+
+
+class Heard:
+    """A stand-in for Beat This!: hears the beats it is given, and keeps the sound it was given."""
+
+    def __init__(self, beats: np.ndarray, downbeats: np.ndarray, meter: int = 3) -> None:
+        self.found = Beats(beats, downbeats, meter)
+        self.played = np.zeros(0, np.float32)
+
+    def track(self, mean: np.ndarray) -> Beats:
+        self.played = mean
+        return self.found
+
+
+def test_the_beats_the_model_hears_are_taken(tmp_path: Path) -> None:
+    path = write(tmp_path / "song.wav", piece(seconds=40, bpm=120))
+    beats = np.arange(1.0, 39.0, 0.75)  # 80 a minute, three in a bar: not what the drums say
+    heard = Heard(beats, beats[::3])
+    found = analyse(path, heard, "beat-this@123")  # type: ignore[arg-type]
+    assert found.beat_model == "beat-this@123"
+    assert found.beats == tuple(beats)
+    assert found.downbeats == tuple(beats[::3])
+    assert found.tempo == pytest.approx(80, abs=0.01)
+    assert found.meter == 3
+    # The model hears the mean of the channels at 22050 Hz: the piece peaks at 0.7 in both (a
+    # little less once resampled), where FFmpeg's mono would be louder by half again.
+    assert len(heard.played) == pytest.approx(40 * 22050, abs=2000)
+    assert 0.6 < float(np.abs(heard.played).max()) < 0.72
+
+
+def test_a_model_that_hears_too_few_beats_is_not_believed(tmp_path: Path) -> None:
+    path = write(tmp_path / "song.wav", piece(seconds=40, bpm=120))
+    found = analyse(path, Heard(np.array([5.0, 6.0]), np.array([5.0])), "beat-this@123")  # type: ignore[arg-type]
+    assert found.tempo == pytest.approx(120, abs=2), "the classic way"
+    assert found.beat_model == "beat-this@123", "it was asked: not asked again"
+
+
+def test_without_the_model_the_classic_way_says_so(steady: MusicAnalysis) -> None:
+    assert steady.beat_model == ""

@@ -239,9 +239,17 @@ def _tags(path: Path) -> dict[str, str]:
 # --- looked at --------------------------------------------------------------------------------
 
 
-def pending(pieces: Iterable[Piece], cache: Path) -> list[Piece]:
-    """The pieces not looked at yet by this version."""
-    return [p for p in pieces if kept(p, cache) is None]
+def pending(pieces: Iterable[Piece], cache: Path, beat_model: str = "") -> list[Piece]:
+    """The pieces not looked at yet by this version, and, when there is a model for the beats
+    (its id), those whose beats were looked for without it."""
+    result = []
+    for piece in pieces:
+        found = kept(piece, cache)
+        if found is None or (
+            beat_model and isinstance(found, MusicAnalysis) and found.beat_model != beat_model
+        ):
+            result.append(piece)
+    return result
 
 
 def remember(piece: Piece, cache: Path, found: MusicAnalysis | MusicError) -> None:
