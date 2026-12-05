@@ -40,7 +40,8 @@ class Embedder:
     """One model for the worker; calls are serialized, as an OpenCV net is not thread-safe."""
 
     def __init__(self, model: Path) -> None:
-        self._net = cv2.dnn.readNetFromONNX(str(model))
+        # OpenCV's own engine, named so that a build with ONNX Runtime never takes its place.
+        self._net = cv2.dnn.readNetFromONNX(str(model), cv2.dnn.ENGINE_OPENCV)
         self._lock = threading.Lock()
 
     def embed(self, image: Image.Image) -> np.ndarray:
