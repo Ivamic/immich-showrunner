@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is 0.x, anything may change
 between releases.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-06
 
 ### Changed
 
@@ -24,8 +24,12 @@ between releases.
   and pieces played freely (Chopin) keep their bars. Without the model the beats are found the
   simpler way, as before, and the piece is looked at again when the model is there.
 - OpenCV 5.1: the image model runs two to three times faster; what it found before is kept.
-- Every piece of music is looked at again once (about half a minute a piece), and every slideshow
+- Every piece of music is looked at again once (about ten seconds a piece), and every slideshow
   is drawn again once; the ones drawn before stay in the library meanwhile.
+
+### Fixed
+
+- What was kept about a piece of music no longer in the set or among your own is forgotten.
 
 ### Security
 
