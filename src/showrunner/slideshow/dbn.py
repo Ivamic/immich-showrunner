@@ -2,7 +2,9 @@
 """Beats and bars from how likely a beat and a first beat of a bar are in each frame: a dynamic
 Bayesian network decoded by Viterbi (Böck, Krebs and Widmer, "Joint Beat and Downbeat Tracking
 with Recurrent Neural Networks", ISMIR 2016), as madmom's DBNDownBeatTrackingProcessor does it
-(BSD, CPJKU), with the settings Beat This! uses it with.
+(BSD, CPJKU), with the settings Beat This! uses it with, but for the slowest tempo: 30 a minute,
+not 55, as the network hears the beat of slow pieces (a nocturne) that slowly, and below 55 the
+network would be made to hear a beat it does not.
 
 A hidden state is where in the bar the music is and at what tempo: for each beat of the bar and
 each beat length from MIN_BPM to MAX_BPM (in whole frames), one state for each frame of that beat.
@@ -22,7 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-MIN_BPM, MAX_BPM = 55.0, 215.0
+MIN_BPM, MAX_BPM = 30.0, 215.0
 TRANSITION_LAMBDA = 100.0
 OBSERVATION_LAMBDA = 16
 THRESHOLD = 0.05

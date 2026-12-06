@@ -46,6 +46,13 @@ class Beats:
     """Seconds, each one of the beats."""
     meter: int
     """Beats in a bar: 3 or 4."""
+    pulse: float
+    """The share of the beats the network itself is sure of (more likely than not, within 2
+    frames): low for music without a beat, whose beats the network only guesses."""
+    sure: np.ndarray
+    """Seconds: where the network itself is sure of a beat (the likeliest frame of each stretch
+    more likely than not), whether the DBN keeps a beat there or not: what music without a
+    steady beat is followed by, as the DBN holds a tempo such music does not keep."""
 
 
 class BeatTracker:
@@ -108,7 +115,26 @@ def decode(
     likely = np.stack([np.maximum(beat_p - downbeat_p, EPSILON / 2), downbeat_p], axis=1)
     found = dbn.decode(likely, FPS, transition_lambda=transition_lambda)
     beats = found.beats / FPS
-    return Beats(beats, beats[found.numbers == 1], found.meter)
+    kept = [beat_p[max(0, f - 2) : f + 3].max() > 0.5 for f in found.beats]
+    pulse = float(np.mean(kept)) if kept else 0.0
+    return Beats(beats, beats[found.numbers == 1], found.meter, pulse, _sure(beat_p) / FPS)
+
+
+def _sure(probability: np.ndarray) -> np.ndarray:
+    """The likeliest frame of each stretch where a beat is more likely than not; of two closer
+    than a beat can be (at dbn.MAX_BPM), the likelier."""
+    above = np.concatenate([[0], (probability > 0.5).astype(np.int8), [0]])
+    edges = np.flatnonzero(np.diff(above)).reshape(-1, 2)
+    closest = 60 * FPS / dbn.MAX_BPM
+    peaks: list[int] = []
+    for a, b in edges:
+        peak = a + int(np.argmax(probability[a:b]))
+        if peaks and peak - peaks[-1] < closest:
+            if probability[peak] > probability[peaks[-1]]:
+                peaks[-1] = peak
+            continue
+        peaks.append(peak)
+    return np.array(peaks, np.intp)
 
 
 def _likely(logits: np.ndarray) -> np.ndarray:

@@ -77,13 +77,18 @@ class MusicAnalysis:
     mood: str
     """"calm", "wistful", "bright" or "upbeat" (D-100); "solemn" and "cinematic" are only ever
     given by hand."""
+    pulse: float = 1.0
+    """How sure the model is of the beats (`Beats.pulse`); 1 when found the classic way."""
+    sure: tuple[float, ...] = ()
+    """The beats the model is sure of (`Beats.sure`): what a piece without a beat is followed
+    by; none when found the classic way."""
     beat_model: str = ""
     """The model the beats were looked for with (`ModelFile.id`); "" when there was none, and the
     piece is looked at again when there is."""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        for name in ("beats", "downbeats", "sections"):
+        for name in ("beats", "downbeats", "sections", "sure"):
             data[name] = [round(v, 3) for v in data[name]]
         data["energy"] = [round(v, 1) for v in data["energy"]]
         for name in ("seconds", "start", "end", "loudness", "true_peak", "tempo"):
@@ -95,8 +100,8 @@ class MusicAnalysis:
         if data.get("v") != ANALYSIS_VERSION:
             return None
         fields = {k: v for k, v in data.items() if k != "v"}
-        for name in ("beats", "downbeats", "sections", "energy"):
-            fields[name] = tuple(float(v) for v in fields[name])
+        for name in ("beats", "downbeats", "sections", "energy", "sure"):
+            fields[name] = tuple(float(v) for v in fields.get(name, ()))
         return cls(**fields)
 
 
@@ -126,14 +131,18 @@ def analyse(path: Path, tracker: BeatTracker | None = None, tracker_id: str = ""
     if heard is not None:
         beats = heard.beats[(heard.beats >= start - 0.05) & (heard.beats <= end)]
         downbeats = heard.downbeats[(heard.downbeats >= start - 0.05) & (heard.downbeats <= end)]
+        sure = heard.sure[(heard.sure >= start - 0.05) & (heard.sure <= end)]
     if heard is not None and len(beats) >= MIN_BEATS:
         tempo = 60 / float(np.median(np.diff(beats)))
         meter = heard.meter
+        pulse = heard.pulse
     else:
         tempo = estimate_tempo(flux)
         beats = track_beats(flux, tempo)
         beats = beats[(beats >= start - 0.05) & (beats <= end)]
         meter, downbeats = find_downbeats(beats, low)
+        pulse = 1.0
+        sure = np.zeros(0)
     energy = energy_per_second(mono)
     sections = find_sections(spectrum, downbeats, start, end)
     key, mode = estimate_key(spectrum)
@@ -153,6 +162,8 @@ def analyse(path: Path, tracker: BeatTracker | None = None, tracker_id: str = ""
         key=key,
         mode=mode,
         mood=mood_of(tempo, mean_energy - loudness, mode),
+        pulse=pulse,
+        sure=tuple(float(b) for b in sure),
         beat_model=tracker_id if tracker else "",
     )
 

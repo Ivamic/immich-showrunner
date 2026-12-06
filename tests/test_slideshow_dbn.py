@@ -77,3 +77,11 @@ def test_the_steadiness_may_be_set(transition_lambda: float) -> None:
     probabilities = likely(beats, np.arange(len(beats)) % 4 == 0, 1500)
     found = decode(probabilities, FPS, transition_lambda=transition_lambda)
     np.testing.assert_array_equal(found.beats, beats)
+
+
+def test_a_slow_beat_is_heard_as_slow_as_it_is() -> None:
+    # 35 a minute, as the network hears a nocturne: not made into 70 by a floor of 55.
+    beats = np.arange(10, 4000, 86)
+    found = decode(likely(beats, np.arange(len(beats)) % 4 == 0, 4000), FPS)
+    assert np.abs(found.beats - beats).max() <= 1
+    assert len(found.beats) == len(beats)

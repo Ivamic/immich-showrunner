@@ -99,6 +99,11 @@ def test_the_logits_become_beats_and_bars() -> None:
     assert found.meter == 4
     np.testing.assert_allclose(found.beats * FPS, np.arange(20, frames, 25))
     np.testing.assert_allclose(found.downbeats * FPS, np.arange(20, frames, 100))
+    assert found.pulse == 1.0, "the network is sure of every beat"
+    beat[20::50] = -8.0  # now of every other one only
+    halved = decode(beat, downbeat)
+    assert halved.pulse == pytest.approx(0.5, abs=0.05)
+    np.testing.assert_allclose(halved.sure * FPS, np.arange(45, frames, 50))
 
 
 def test_the_spectrogram_is_the_authors() -> None:
@@ -142,3 +147,16 @@ def test_the_real_model_hears_a_steady_beat() -> None:
     intervals = np.diff(found.beats)
     assert 60 / np.median(intervals) == pytest.approx(100, abs=2)
     assert np.median(np.diff(found.downbeats)) == pytest.approx(4 * 0.6, abs=0.05)
+
+
+def test_the_beats_the_network_is_sure_of_are_its_own_not_the_dbns() -> None:
+    frames = 1000
+    beat = np.full(frames, -8.0)
+    downbeat = np.full(frames, -8.0)
+    beat[20::25] = -1.0  # a steady beat it only guesses
+    beat[333] = 4.0  # and one it is sure of, off that beat
+    beat[332] = beat[334] = 1.0
+    beat[336] = 2.0  # the same beat again, a dip between: once
+    found = decode(beat, downbeat)
+    assert 333 not in np.round(found.beats * FPS)
+    np.testing.assert_allclose(found.sure * FPS, [333])
