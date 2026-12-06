@@ -116,7 +116,9 @@ They are on by default; switch them off on the Slideshows page, or for one album
    photo with a face. A year is at most twenty minutes, in parts of three to five; when twenty
    minutes cannot hold all its photos, each day gives a share of them.
 3. **The music** follows what the photos show (calm, bright, upbeat, cinematic), from a free set of
-   35 pieces or your own; the photos change on the beats and the video ends with a phrase.
+   35 pieces or your own. Its beats and bars are found by a music model on the CPU: the photos
+   change on the first beat of a bar, each photo of a scene for the same number of bars, a new
+   scene where the music begins a new part, and the video ends with a phrase.
 4. **The picture**: the camera moves slowly towards the faces, a standing photo is shown whole over
    a blurred copy of itself, a panorama is travelled along; dissolves within a scene, fades between
    scenes.

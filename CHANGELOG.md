@@ -7,6 +7,33 @@ between releases.
 
 ## [Unreleased]
 
+### Changed
+
+- **Slideshows change photos on the bars of the music**: on the first beat of a bar, every photo of
+  a scene for the same number of bars (2.5 to 6 seconds), counted from where a part of the music
+  begins; a new scene comes where the music begins a new part when that is a bar away. A dissolve
+  begins on that first beat, where the eye sees the change, and lasts whole beats; a fade between
+  scenes is black on it. Before, each change went to the nearest beat on its own, so the steps
+  wandered, and a dissolve was centred on the beat, so the change was seen early.
+- **Music without a steady beat** (a slow, free piece, or a free opening) is followed by the beats
+  the model is surest of, place by place, rather than by bars the music does not keep; where they
+  are far apart, the photos between them share the time evenly, with long soft dissolves.
+- **Beats and bars are found by Beat This!**, a music model (MIT, 191 MB, downloaded on first use
+  like the image model), decoded into steady bars of 3 or 4 beats by a dynamic Bayesian network
+  after madmom, from 30 to 215 beats a minute. Slow pieces are no longer read at twice their tempo,
+  and pieces played freely (Chopin) keep their bars. Without the model the beats are found the
+  simpler way, as before, and the piece is looked at again when the model is there.
+- OpenCV 5.1: the image model runs two to three times faster; what it found before is kept.
+- Every piece of music is looked at again once (about half a minute a piece), and every slideshow
+  is drawn again once; the ones drawn before stay in the library meanwhile.
+
+### Security
+
+- No new Python dependency (OpenCV 5.1 replaces 4.x). Known vulnerabilities, checked for 0.6.0:
+  none in the Python packages and none in what the web page ships. In the tools that check the
+  code of the page, cross-spawn under eslint is updated past three advisories (Windows only); two
+  moderate ones in minimatch under eslint remain, as in 0.5.0, and do not reach the image.
+
 ## [0.5.0] - 2026-11-29
 
 ### Added

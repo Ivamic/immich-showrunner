@@ -124,8 +124,10 @@ auf dessen Seite.
    in Teilen von drei bis fünf; reichen zwanzig Minuten nicht für alle Fotos, gibt jeder Tag einen
    Anteil.
 3. **Die Musik** folgt dem, was die Fotos zeigen (ruhig, hell, beschwingt, filmisch), aus einer
-   freien Sammlung von 35 Stücken oder Ihren eigenen; die Fotos wechseln im Takt, und das Video
-   endet mit einer Phrase.
+   freien Sammlung von 35 Stücken oder Ihren eigenen. Schläge und Takte findet ein Musikmodell auf
+   der CPU: Die Fotos wechseln auf die Eins des Takts, jedes Foto einer Szene gleich viele Takte
+   lang, eine neue Szene dort, wo ein neuer Teil der Musik beginnt, und das Video endet mit einer
+   Phrase.
 4. **Das Bild**: Die Kamera fährt langsam auf die Gesichter zu, ein Hochformat wird ganz über einer
    unscharfen Kopie seiner selbst gezeigt, ein Panorama wird abgefahren; Überblendungen innerhalb
    einer Szene, Abblenden zwischen den Szenen.

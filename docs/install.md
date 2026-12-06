@@ -302,7 +302,13 @@ placed after that season. An album of photos only becomes a show of slideshows o
 - **Music**: a set of 35 free pieces (CC BY and public domain, listed in
   [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)) and your own, added on the page. The music of
   an album follows what its photos show (calm, bright, upbeat, cinematic for landscapes and views
-  from above; wistful and solemn only when you choose them for an album); the photos change on the beats. The music is named in the description of every
+  from above; wistful and solemn only when you choose them for an album). The photos change on the
+  first beat of a bar, each photo of a scene for the same number of bars (2.5 to 6 seconds), counted
+  from where a part of the music begins; a dissolve begins on that first beat and lasts whole beats,
+  a fade between scenes is black on it, and a new scene comes where the music begins a new part.
+  Where the music has no steady beat, the photos change on the beats the model is surest of. The
+  beats and bars are found by a music model (Beat This!) and a dynamic Bayesian network, both on
+  the CPU, once for each piece. The music is named in the description of every
   slideshow and, unless you switch it off, in its end credits. The rights to music you add are yours.
 - **Downloads on first use**: an image model (CLIP, 351 MB, MIT) from Hugging Face, to tell what a
   photo shows, a music model (Beat This!, 191 MB, MIT) from Hugging Face, to find the beats and

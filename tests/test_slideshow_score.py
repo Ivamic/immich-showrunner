@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Putting a slideshow to music: changes on the beats, scenes on the first beats of bars, an end
-at the end of a phrase, pieces crossing over when one is not long enough, and the same loudness
-for every piece."""
+"""Putting a slideshow to music: changes on the first beats of bars, the same number of bars for
+the photos of a scene, transitions of whole beats, a new scene where the music begins a new part,
+an end at the end of a phrase, pieces crossing over when one is not long enough, and the same
+loudness for every piece."""
 
 import itertools
+from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 
 import numpy as np
 import pytest
@@ -14,7 +17,7 @@ from showrunner.artwork.quality import Quality
 from showrunner.artwork.select import FrameLook
 from showrunner.slideshow.music import MusicAnalysis
 from showrunner.slideshow.photos import PhotoLook
-from showrunner.slideshow.plan import Clip, PlanPhoto, Transition, plan_album
+from showrunner.slideshow.plan import Clip, PlanPhoto, Shot, Transition, plan_album
 from showrunner.slideshow.score import (
     PEAK_LIMIT,
     TARGET_LUFS,
@@ -25,11 +28,20 @@ from showrunner.slideshow.score import (
 
 
 def analysis(
-    seconds: float = 200.0, bpm: float = 120.0, *, start: float = 0.5, loudness: float = -20.0
+    seconds: float = 200.0,
+    bpm: float = 120.0,
+    *,
+    start: float = 0.5,
+    loudness: float = -20.0,
+    meter: int = 4,
+    sections: tuple[float, ...] | None = None,
+    bars: bool = True,
+    pulse: float = 1.0,
+    sure: tuple[float, ...] = (),
 ) -> MusicAnalysis:
     period = 60 / bpm
     beats = tuple(float(start + i * period) for i in range(int((seconds - start) / period)))
-    downbeats = beats[::4]
+    downbeats = beats[::meter] if bars else ()
     return MusicAnalysis(
         seconds=seconds,
         start=start,
@@ -39,16 +51,18 @@ def analysis(
         tempo=bpm,
         beats=beats,
         downbeats=downbeats,
-        meter=4,
-        sections=tuple(d for d in downbeats[16::16]),
+        meter=meter,
+        sections=sections if sections is not None else tuple(d for d in downbeats[16::16]),
         energy=(-20.0,) * int(seconds),
         key="C",
         mode="major",
         mood="calm",
+        pulse=pulse,
+        sure=sure,
     )
 
 
-def track(n: int, seconds: float = 200.0, **kw: float) -> Track:
+def track(n: int, seconds: float = 200.0, **kw: Any) -> Track:
     return Track(f"t{n}", analysis(seconds, **kw), f"Piece {n} - Someone - CC BY 4.0", "calm")
 
 
@@ -73,32 +87,221 @@ def clip(photos: int = 12, scenes: int = 2, *, credits: bool = True) -> Clip:
 
 
 def cut_times(made: Clip) -> list[float]:
-    """The middle of each transition into a photo or the credits."""
-    return [s.start + s.transition_seconds / 2 for s in made.shots[1:]]
+    """Where each photo and the credits begin to show: the start of a dissolve into them, the
+    middle of a fade through black."""
+    return [cut_of(s) for s in made.shots[1:]]
+
+
+def cut_of(shot: Shot) -> float:
+    if shot.transition is Transition.FADE_BLACK:
+        return shot.start + shot.transition_seconds / 2
+    return shot.start
 
 
 def on(times: list[float], grid: np.ndarray) -> bool:
     return all(np.abs(grid - t).min() < 1e-6 for t in times)
 
 
-def test_photos_change_on_the_beats_and_scenes_on_the_first_beats_of_bars() -> None:
+def grid(piece: Track) -> tuple[np.ndarray, np.ndarray]:
+    """The beats and the first beats of bars of a piece, in slideshow time."""
+    a = piece.analysis
+    return np.array(a.beats) - a.start, np.array(a.downbeats) - a.start
+
+
+def scenes(made: Clip) -> list[list[float]]:
+    """For each scene, how long each of its photos stays (from cut to cut)."""
+    cuts = cut_times(made)
+    photos = [s for s in made.shots[1:] if s.kind == "photo"]
+    result: dict[int, list[float]] = {}
+    for shot, (a, b) in zip(photos, itertools.pairwise(cuts), strict=False):
+        result.setdefault(shot.scene, []).append(b - a)
+    return list(result.values())
+
+
+def test_photos_change_on_the_first_beats_of_bars() -> None:
     piece = track(1)
     made = fit_to_music(clip(), [piece])
-    beats = np.array(piece.analysis.beats) - piece.analysis.start
-    downbeats = np.array(piece.analysis.downbeats) - piece.analysis.start
+    _, downbeats = grid(piece)
+    assert on(cut_times(made), downbeats)
+    for scene in scenes(made):
+        assert all(2.5 - 1e-6 <= own <= 6.0 + 1e-6 for own in scene)
+
+
+def test_the_photos_of_a_scene_stay_the_same_number_of_bars() -> None:
+    made = fit_to_music(clip(photos=18, scenes=3), [track(1)])
+    for scene in scenes(made):
+        # Two bars of two seconds, nearest the four seconds a photo has in the cut list; the
+        # last photo of a scene may take a bar more or less, towards a new part of the music.
+        assert scene[:-1] == pytest.approx([4.0] * (len(scene) - 1))
+        assert scene[-1] in (pytest.approx(2.0), pytest.approx(4.0), pytest.approx(6.0))
+
+
+def test_transitions_begin_on_the_first_beat_and_last_whole_beats() -> None:
+    piece = track(1, bpm=100)
+    made = fit_to_music(clip(), [piece])
+    beats, downbeats = grid(piece)
+    for shot in made.shots[1:]:
+        assert on([cut_of(shot)], downbeats)
+        assert on([shot.start, shot.start + shot.transition_seconds], beats), "whole beats"
+        assert 0.6 - 1e-6 <= shot.transition_seconds <= 1.6 + 1e-6
+        whole = shot.transition_seconds / 0.6
+        assert whole == pytest.approx(round(whole))
+
+
+def test_a_fade_through_black_is_black_on_the_first_beat() -> None:
+    piece = track(1, bpm=100)  # beats of 0.6 s
+    made = fit_to_music(clip(), [piece])
+    _, downbeats = grid(piece)
+    fades = [s for s in made.shots[1:] if s.transition is Transition.FADE_BLACK]
+    assert len(fades) >= 3, "into the first photo, the second scene and the credits"
+    for shot in fades:
+        assert on([shot.start + shot.transition_seconds / 2], downbeats)
+        assert shot.transition_seconds == pytest.approx(1.2), "a beat out, a beat in"
+
+
+def test_in_fast_music_a_dissolve_takes_two_beats_not_one_too_short() -> None:
+    piece = track(1, bpm=140)  # beats of 0.43 s
+    made = fit_to_music(clip(), [piece])
+    beats, _ = grid(piece)
+    for shot in made.shots[1:]:
+        assert on([shot.start + shot.transition_seconds], beats)
+        assert shot.transition_seconds >= 0.6
+
+
+def test_a_new_scene_begins_where_the_music_begins_a_new_part() -> None:
+    # 120 a minute in four: bars of 2 s. The first scene ends at 28 s by its two bars a photo;
+    # a new part at 30 s takes it there, a bar later.
+    piece = track(1, sections=(30.5,))
+    made = fit_to_music(clip(), [piece])
+    first_scene = [s for s in made.shots if s.kind == "photo" and s.scene == 1]
+    following = made.shots[made.shots.index(first_scene[-1]) + 1]
+    assert cut_of(following) == pytest.approx(30.0)
+
+
+def test_a_bar_that_fits_neither_once_nor_twice_still_holds_a_photo() -> None:
+    piece = track(1, bpm=85.714)  # bars of 2.8 s: once too short, twice too long for 3-5 s
+    made = fit_to_music(clip(), [piece])
+    _, downbeats = grid(piece)
+    assert on(cut_times(made), downbeats)
+    for scene in scenes(made):
+        assert scene[:-1] == pytest.approx([2.8] * (len(scene) - 1), abs=0.01)
+
+
+def test_a_waltz_changes_on_its_first_beats() -> None:
+    piece = track(1, bpm=150, meter=3)  # bars of 1.2 s: three of them a photo
+    made = fit_to_music(clip(), [piece])
+    _, downbeats = grid(piece)
+    assert on(cut_times(made), downbeats)
+    # Three bars a photo, counted from the new parts (every 16 bars): a photo where the count
+    # begins anew takes a bar more.
+    held = [round(x, 1) for x in scenes(made)[0][:-1]]
+    assert held.count(3.6) >= 3
+    assert set(held) <= {3.6, 4.8}
+
+
+def test_the_changes_are_counted_from_where_a_part_begins() -> None:
+    # Two bars a photo; a new part at bar 13 (an odd one, counting from 0): the changes before
+    # it fall on the bars a whole number of steps before it, not on those after the first cut.
+    piece = track(1, sections=(26.5, 58.5))
+    made = fit_to_music(clip(), [piece])
+    _, downbeats = grid(piece)
+    bars = [int(np.abs(downbeats - c).argmin()) for c in cut_times(made)[1:-1]]
+    assert all((b - 13) % 2 == 0 for b in bars if 3 < b < 29), bars
+
+
+def test_when_the_bars_turn_twice_as_long_a_photo_stays_as_long_as_before() -> None:
+    plain = analysis()  # bars of 2 s
+    slow = tuple(b for b in plain.beats if b < 40) + tuple(
+        40.5 + i * 1.0 for i in range(160)
+    )  # from 40 s beats of 1 s: bars of 4 s
+    a = analysis()
+    piece = Track(
+        "t1",
+        replace(a, beats=slow, downbeats=slow[::4], sections=()),
+        "Piece 1 - Someone - CC BY 4.0",
+        "calm",
+    )
+    made = fit_to_music(clip(photos=20, scenes=1), [piece])
+    cuts = cut_times(made)
+    held = np.diff(cuts[1:-1])
+    late = [h for c, h in zip(cuts[1:-2], held, strict=True) if c > 44]
+    assert late and all(h == pytest.approx(4.0) for h in late), "one bar of 4 s, not two"
+
+
+def test_when_a_bar_is_too_long_the_photos_change_on_the_beats() -> None:
+    piece = track(1, bpm=35)  # a nocturne: bars of 6.9 s, beats of 1.7 s
+    made = fit_to_music(clip(), [piece])
+    beats, _ = grid(piece)
     assert on(cut_times(made), beats)
-    scene_cuts = [
-        s.start + s.transition_seconds / 2
-        for s in made.shots[1:]
-        if s.transition is Transition.FADE_BLACK
-    ]
-    assert on(scene_cuts, downbeats)
+    for scene in scenes(made):
+        assert scene[:-1] == pytest.approx([60 / 35 * 2] * (len(scene) - 1)), "two beats each"
     photos = [s for s in made.shots if s.kind == "photo"]
-    for before, after in itertools.pairwise(photos):
-        own = (after.start + after.transition_seconds / 2) - (
-            before.start + before.transition_seconds / 2
-        )
-        assert 3.0 - 1e-6 <= own <= 5.0 + 1e-6
+    assert all(s.transition_seconds == pytest.approx(1.0) for s in photos), "a beat is too long"
+
+
+def test_music_without_a_steady_beat_follows_the_beats_the_model_is_sure_of() -> None:
+    sure = (10.5, 13.6, 19.2, 22.0, 30.1, 34.5)
+    piece = track(1, pulse=0.3, sure=sure)
+    made = fit_to_music(clip(), [piece])
+    cuts = cut_times(made)
+    heard = np.array(sure) - piece.analysis.start
+    assert [c for c in cuts if on([c], heard)] == pytest.approx(list(heard)), "each of them"
+    for shot in made.shots[1:]:
+        if on([cut_of(shot)], heard):
+            assert shot.transition_seconds == pytest.approx(1.0)
+        else:
+            assert shot.transition_seconds == pytest.approx(2.0), "long and soft"
+
+
+def test_far_apart_beats_the_model_is_sure_of_share_the_time_between_them() -> None:
+    piece = track(1, pulse=0.3, sure=(4.5, 16.5, 20.5))
+    made = fit_to_music(clip(), [piece])
+    cuts = cut_times(made)
+    assert cuts[:4] == pytest.approx([4.0, 10.0, 16.0, 20.0]), "one change in 12 s, not two"
+    assert made.shots[2].transition_seconds == pytest.approx(2.0)
+
+
+def test_a_piece_that_finds_its_beat_later_follows_each_part_its_own_way() -> None:
+    plain = analysis()
+    loose = (9.3, 15.7, 21.1)  # a beginning without a steady beat: three beats it is sure of
+    piece = track(1, pulse=0.8, sure=loose + tuple(b for b in plain.beats if b > 30))
+    made = fit_to_music(clip(photos=16), [piece])
+    _, downbeats = grid(piece)
+    heard = np.array(loose) - piece.analysis.start
+    cuts = cut_times(made)
+    early = [c for c in cuts[1:] if c < 25]
+    assert early and on(early, heard), "the beats it is sure of"
+    assert on([c for c in cuts if c > 32], downbeats), "then the bars"
+
+
+def test_a_short_stretch_without_a_steady_beat_changes_nothing() -> None:
+    plain = analysis()
+    sure = tuple(b for b in plain.beats if not 20 <= b <= 25)
+    piece = track(1, pulse=0.95, sure=sure)
+    made = fit_to_music(clip(), [piece])
+    _, downbeats = grid(piece)
+    assert on(cut_times(made), downbeats)
+
+
+def test_music_without_a_beat_is_not_followed() -> None:
+    piece = track(1, pulse=0.3)
+    made = fit_to_music(clip(), [piece])
+    beats, _ = grid(piece)
+    cuts = cut_times(made)
+    assert not any(np.abs(beats - c).min() < 1e-6 for c in cuts[1:-1]), "not on its beats"
+    for scene in scenes(made):
+        assert all(3.0 - 1e-6 <= own <= 5.0 + 1e-6 for own in scene), "the times of the cut list"
+    photos = [s for s in made.shots if s.kind == "photo"]
+    assert all(s.transition_seconds == pytest.approx(2.0) for s in photos), "long and soft"
+
+
+def test_without_first_beats_of_bars_the_photos_change_on_the_beats() -> None:
+    piece = track(1, bars=False)
+    made = fit_to_music(clip(), [piece])
+    beats, _ = grid(piece)
+    assert on(cut_times(made), beats)
+    for scene in scenes(made):
+        assert all(3.0 - 1e-6 <= own <= 5.0 + 1e-6 for own in scene)
 
 
 def test_the_timeline_stays_whole() -> None:
@@ -117,7 +320,7 @@ def test_the_slideshow_ends_on_a_first_beat_of_a_bar_as_the_music_fades() -> Non
     assert on([made.seconds], downbeats)
     credits = made.shots[-1]
     assert credits.kind == "credits"
-    assert 3.0 <= credits.seconds - credits.transition_seconds / 2 <= 8.0
+    assert 3.0 <= credits.seconds <= 8.0
     (music,) = made.music
     assert music.at == 0 and music.at + music.seconds == pytest.approx(made.seconds)
     assert music.fade_out == pytest.approx(3.0)
@@ -125,13 +328,22 @@ def test_the_slideshow_ends_on_a_first_beat_of_a_bar_as_the_music_fades() -> Non
 
 
 def test_a_short_piece_gives_way_to_the_next() -> None:
-    made = fit_to_music(clip(photos=24, scenes=3), [track(1, 45), track(2, 200)])
+    first_piece, second_piece = track(1, 45), track(2, 200, bpm=90)
+    made = fit_to_music(clip(photos=24, scenes=3), [first_piece, second_piece])
     assert [m.track for m in made.music] == ["t1", "t2"]
     first, second = made.music
     assert second.at < first.at + first.seconds, "they cross over"
     assert second.fade_in == pytest.approx(first.at + first.seconds - second.at)
     assert len(made.music_credits) == 2
     assert made.music[-1].at + made.music[-1].seconds == pytest.approx(made.seconds)
+    # Each photo changes on a first beat of a bar of the piece playing then.
+    bars = np.concatenate(
+        [
+            np.array(piece.analysis.downbeats) - part.source_start + part.at
+            for piece, part in ((first_piece, first), (second_piece, second))
+        ]
+    )
+    assert on(cut_times(made), bars)
 
 
 def test_each_part_goes_on_with_the_next_piece_not_the_same_one() -> None:

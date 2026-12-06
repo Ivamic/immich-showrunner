@@ -121,7 +121,9 @@ album nella sua pagina.
    parti da tre a cinque; quando venti minuti non bastano per tutte le sue foto, ogni giorno ne dà
    una parte.
 3. **La musica** segue ciò che mostrano le foto (calma, luminosa, vivace, cinematografica), da una
-   raccolta libera di 35 brani o dai vostri; le foto cambiano a tempo e il video finisce con una
+   raccolta libera di 35 brani o dai vostri. Battiti e battute li trova un modello musicale sulla
+   CPU: le foto cambiano sul primo battito della battuta, ogni foto di una scena per lo stesso numero
+   di battute, una nuova scena dove la musica inizia una nuova parte, e il video finisce con una
    frase.
 4. **L'immagine**: la camera si avvicina lentamente ai volti, una foto verticale è mostrata intera
    su una copia sfocata di sé stessa, un panorama viene percorso; dissolvenze incrociate dentro una

@@ -125,8 +125,10 @@ Diaporamas, ou pour un album sur sa page.
    minutes, en parties de trois à cinq ; quand vingt minutes ne suffisent pas pour toutes ses
    photos, chaque jour en donne une part.
 3. **La musique** suit ce que montrent les photos (calme, lumineuse, entraînante, cinématographique),
-   tirée d'un ensemble libre de 35 morceaux ou des vôtres ; les photos changent sur les temps et la
-   vidéo s'achève sur une phrase.
+   tirée d'un ensemble libre de 35 morceaux ou des vôtres. Ses temps et ses mesures sont trouvés par
+   un modèle musical sur le processeur : les photos changent sur le premier temps de la mesure,
+   chaque photo d'une scène pendant le même nombre de mesures, une nouvelle scène là où la musique
+   commence une nouvelle partie, et la vidéo s'achève sur une phrase.
 4. **L'image** : la caméra s'approche lentement des visages, une photo en hauteur est montrée en
    entier sur une copie floue d'elle-même, un panorama est parcouru ; fondus enchaînés dans une
    scène, fondus au noir entre les scènes.
