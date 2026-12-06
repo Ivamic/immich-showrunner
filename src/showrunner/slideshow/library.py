@@ -264,6 +264,22 @@ def remember(piece: Piece, cache: Path, found: MusicAnalysis | MusicError) -> No
     (cache / f"{piece.sha256}.json").write_text(json.dumps(record), encoding="utf-8")
 
 
+def forget_others(pieces: Iterable[Piece], cache: Path) -> int:
+    """Remove what is kept about pieces no longer in the set or among the user's own; only the
+    `<sha256>.json` files of the cache are touched. A piece of the set is kept even while its file
+    is missing: it comes back with the set. Returns how many were removed."""
+    known = {piece.sha256 for piece in pieces}
+    known |= {entry["sha256"] for entry in set_manifest().get("tracks", [])}
+    removed = 0
+    for path in cache.glob("*.json"):
+        if path.is_file() and path.stem not in known:
+            path.unlink(missing_ok=True)
+            removed += 1
+    if removed:
+        log.info("forgot %d piece(s) of music no longer there", removed)
+    return removed
+
+
 def tracks(pieces: Iterable[Piece], cache: Path) -> list[Track]:
     """The pieces looked at and fit for slideshows, as the music of slideshows."""
     result = []

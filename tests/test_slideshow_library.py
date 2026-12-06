@@ -20,6 +20,7 @@ from showrunner.slideshow.content import album_mood, prompts
 from showrunner.slideshow.library import (
     Piece,
     ensure_set,
+    forget_others,
     own_pieces,
     pending,
     remember,
@@ -218,3 +219,20 @@ def test_a_piece_looked_at_without_the_beat_model_is_looked_at_again_with_it(
     assert pending([old, new, bad], cache) == [], "no model now: as they are"
     assert pending([old, new, bad], cache, "beat-this@1") == [old]
     assert pending([old, new, bad], cache, "beat-this@2") == [old, new], "another model"
+
+
+def test_what_is_kept_about_pieces_no_longer_there_is_forgotten(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    here = Piece("own/a", tmp_path / "a.mp3", "a" * 64)
+    gone = Piece("own/b", tmp_path / "b.mp3", "b" * 64)
+    in_set = library.set_manifest()["tracks"][0]["sha256"]
+    for one in (here, gone):
+        remember(one, cache, analysis())
+    (cache / f"{in_set}.json").write_text("{}", encoding="utf-8")
+    (cache / "notes.txt").write_text("not ours to remove", encoding="utf-8")
+    assert forget_others([here], cache) == 1
+    assert sorted(p.name for p in cache.iterdir()) == sorted(
+        [f"{'a' * 64}.json", f"{in_set}.json", "notes.txt"]
+    ), "the set's own stay even while its file is missing"
+    assert forget_others([here], cache) == 0
+    assert forget_others([here], tmp_path / "none") == 0, "no cache yet"

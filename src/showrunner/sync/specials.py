@@ -35,6 +35,7 @@ from showrunner.slideshow.content import album_mood
 from showrunner.slideshow.library import (
     Piece,
     ensure_set,
+    forget_others,
     own_pieces,
     pending,
     remember,
@@ -92,6 +93,7 @@ class SpecialsContext:
         await ensure_set(self.data_dir)
         pieces = set_pieces(self.data_dir) + own_pieces(self.data_dir)
         cache = self.data_dir / "music" / ".analysis"
+        forget_others(pieces, cache)
         model = await ensure(BEAT_THIS, self.data_dir)
         filterbank = await ensure(BEAT_THIS_MELS, self.data_dir)
         beat_model = (BEAT_THIS.id, str(model), str(filterbank)) if model and filterbank else None
