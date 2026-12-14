@@ -108,6 +108,10 @@ Jellyfin ou Kodi.
   du serveur multimédia : nommer une personne partagée avec lui (pour cet utilisateur seulement)
   et accepter une invitation dans un groupe.
 - **Reconstructible.** Les dossiers des serveurs multimédias peuvent être supprimés et reconstruits.
+- **Ne demande à GitHub que la dernière version.** Deux fois par jour, le serveur demande à GitHub
+  le numéro de la dernière version, pour signaler sur la page qu'une version plus récente est sortie.
+  GitHub voit l'adresse IP du serveur ; aucune photo, aucun nom ni aucune adresse n'est envoyé.
+  Désactivable sur la page « État ».
 
 ## Diaporamas
 

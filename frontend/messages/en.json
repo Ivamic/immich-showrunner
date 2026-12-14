@@ -297,5 +297,22 @@
 	"slideshow_plan_faces": "faces: {count}",
 	"slideshow_plan_like_group": "alike to the chosen one {value}",
 	"slideshow_plan_like_previous": "alike to the one before {value}",
-	"slideshow_plan_junk": "like a screenshot or document {value}"
+	"slideshow_plan_junk": "like a screenshot or document {value}",
+	"update_badge": "Version {version} is out",
+	"update_badge_short": "Update {version}",
+	"update_badge_hint": "What is new in it, and how to update",
+	"update_dismiss": "Hide until the next version",
+	"updates_heading": "Updates",
+	"updates_hint": "For all users of this installation.",
+	"updates_current": "Version of the app: {version}",
+	"updates_enable": "Check for updates",
+	"updates_privacy": "Twice a day the server asks GitHub for the number of the latest version. GitHub sees the IP address of the server; no photos or data are sent.",
+	"updates_check_now": "Check now",
+	"updates_checked": "checked {when}",
+	"updates_latest": "You have the latest version.",
+	"updates_newer": "Version {version} is out.",
+	"updates_whats_new": "What is new",
+	"updates_none_yet": "No release to compare with yet.",
+	"updates_error_unreachable": "GitHub could not be reached.",
+	"updates_error": "The check failed ({code})."
 }

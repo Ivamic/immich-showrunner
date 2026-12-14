@@ -102,6 +102,9 @@ Kodi.
   yourself on the app's page for the media server's user: naming a person shared with it, for
   that user only, and accepting an invitation into a group.
 - **Rebuildable.** The folders for the media servers can be deleted and built again.
+- **Asks GitHub only for the latest version.** Twice a day the server asks GitHub for the number
+  of the latest release, to show on the page that a newer one is out. GitHub sees the IP address
+  of the server; no photos, names or addresses are sent. It can be turned off on the status page.
 
 ## Slideshows
 

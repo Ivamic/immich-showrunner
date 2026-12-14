@@ -297,5 +297,22 @@
 	"slideshow_plan_faces": "visages : {count}",
 	"slideshow_plan_like_group": "proche de la choisie {value}",
 	"slideshow_plan_like_previous": "proche de la précédente {value}",
-	"slideshow_plan_junk": "comme une capture ou un document {value}"
+	"slideshow_plan_junk": "comme une capture ou un document {value}",
+	"update_badge": "La version {version} est sortie",
+	"update_badge_short": "Mise à jour {version}",
+	"update_badge_hint": "Les nouveautés et comment mettre à jour",
+	"update_dismiss": "Masquer jusqu'à la prochaine version",
+	"updates_heading": "Mises à jour",
+	"updates_hint": "Pour tous les utilisateurs de cette installation.",
+	"updates_current": "Version de l'application : {version}",
+	"updates_enable": "Rechercher les mises à jour",
+	"updates_privacy": "Deux fois par jour, le serveur demande à GitHub le numéro de la dernière version. GitHub voit l'adresse IP du serveur ; aucune photo ni donnée n'est envoyée.",
+	"updates_check_now": "Vérifier maintenant",
+	"updates_checked": "vérifié {when}",
+	"updates_latest": "Vous avez la dernière version.",
+	"updates_newer": "La version {version} est sortie.",
+	"updates_whats_new": "Nouveautés",
+	"updates_none_yet": "Pas encore de version à comparer.",
+	"updates_error_unreachable": "GitHub n'a pas pu être joint.",
+	"updates_error": "La vérification a échoué ({code})."
 }

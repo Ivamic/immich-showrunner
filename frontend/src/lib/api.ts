@@ -473,3 +473,24 @@ export async function uploadTrack(file: File): Promise<Track> {
 	}
 	return (await response.json()) as Track;
 }
+
+// --- updates -----------------------------------------------------------------------------------
+
+export interface Updates {
+	/** The check is on: the server asks GitHub twice a day. */
+	enabled: boolean;
+	current: string;
+	latest: string | null;
+	newer: boolean;
+	/** Release notes of the latest release. */
+	url: string | null;
+	checked_at: string | null;
+	/** Why the last check failed: "unreachable", "http_<status>" or "bad_answer". */
+	error: string | null;
+}
+
+export const getUpdates = () => request<Updates>('GET', '/updates');
+
+export const setUpdates = (enabled: boolean) => request<Updates>('PUT', '/updates', { enabled });
+
+export const checkUpdates = () => request<Updates>('POST', '/updates/check');

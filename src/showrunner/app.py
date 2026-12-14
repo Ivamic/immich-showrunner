@@ -15,8 +15,9 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from showrunner import __version__
+from showrunner import __version__, updates
 from showrunner.api import artwork, auth, people, shows, slideshow, status
+from showrunner.api import updates as updates_api
 from showrunner.api.errors import ApiError, api_error_handler
 from showrunner.config import Settings, get_settings
 from showrunner.scheduler import State, scheduler
@@ -61,8 +62,10 @@ def create_app(
     *,
     run_scheduler: bool = True,
     immich_transport: httpx2.AsyncBaseTransport | None = None,
+    update_transport: httpx2.AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """The server. Tests pass their own settings, no scheduler and a fake Immich."""
+    """The server. Tests pass their own settings, no scheduler, a fake Immich and a fake
+    GitHub."""
     settings = settings or get_settings()
     # uvicorn has set its logging up by now: it builds the app after that.
     quiet_access_log()
@@ -73,15 +76,20 @@ def create_app(
         await upgrade_async(settings.database_url)
         engine = make_engine(settings.database_url)
         app.state.sessions = make_session_factory(engine)
-        task = (
-            asyncio.create_task(scheduler(settings, app.state.sessions, state))
+        tasks = (
+            [
+                asyncio.create_task(scheduler(settings, app.state.sessions, state)),
+                asyncio.create_task(
+                    updates.keep_checking(app.state.sessions, app.state.update_transport)
+                ),
+            ]
             if run_scheduler
-            else None
+            else []
         )
         try:
             yield
         finally:
-            if task is not None:
+            for task in tasks:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
@@ -90,6 +98,7 @@ def create_app(
     app = FastAPI(title="Showrunner for Immich", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.immich_transport = immich_transport
+    app.state.update_transport = update_transport
     app.state.status = state
     app.add_exception_handler(ApiError, api_error_handler)
     app.include_router(auth.router, prefix="/api")
@@ -99,6 +108,7 @@ def create_app(
     app.include_router(people.router, prefix="/api")
     app.include_router(artwork.router, prefix="/api")
     app.include_router(slideshow.router, prefix="/api")
+    app.include_router(updates_api.router, prefix="/api")
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

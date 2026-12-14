@@ -8,6 +8,7 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import StatusBadge from '#lib/ui/StatusBadge.svelte';
+	import UpdatesPanel from '#lib/UpdatesPanel.svelte';
 
 	let status = $state<Status | null>(null);
 	let error = $state<string | null>(null);
@@ -203,7 +204,7 @@
 		</section>
 	{/if}
 
-	<p class="hint version">Showrunner {status.version}</p>
+	<div class="updates"><UpdatesPanel /></div>
 {:else if !error}
 	<p>{m.status_loading()}</p>
 {/if}
@@ -277,7 +278,7 @@
 		color: var(--color-text-muted);
 		font-size: var(--text-sm);
 	}
-	.version {
+	.updates {
 		margin-top: var(--space-8);
 	}
 	.mono {

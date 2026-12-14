@@ -297,5 +297,22 @@
 	"slideshow_plan_faces": "volti: {count}",
 	"slideshow_plan_like_group": "simile alla scelta {value}",
 	"slideshow_plan_like_previous": "simile alla precedente {value}",
-	"slideshow_plan_junk": "come screenshot o documento {value}"
+	"slideshow_plan_junk": "come screenshot o documento {value}",
+	"update_badge": "È uscita la versione {version}",
+	"update_badge_short": "Aggiornamento {version}",
+	"update_badge_hint": "Le novità e come aggiornare",
+	"update_dismiss": "Nascondi fino alla prossima versione",
+	"updates_heading": "Aggiornamenti",
+	"updates_hint": "Per tutti gli utenti di questa installazione.",
+	"updates_current": "Versione dell'app: {version}",
+	"updates_enable": "Controlla gli aggiornamenti",
+	"updates_privacy": "Due volte al giorno il server chiede a GitHub il numero dell'ultima versione. GitHub vede l'indirizzo IP del server; non vengono inviati foto né dati.",
+	"updates_check_now": "Controlla ora",
+	"updates_checked": "controllato {when}",
+	"updates_latest": "Hai l'ultima versione.",
+	"updates_newer": "È uscita la versione {version}.",
+	"updates_whats_new": "Novità",
+	"updates_none_yet": "Ancora nessuna versione con cui confrontare.",
+	"updates_error_unreachable": "GitHub non è raggiungibile.",
+	"updates_error": "Il controllo non è riuscito ({code})."
 }

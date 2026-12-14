@@ -105,6 +105,10 @@ Kodi.
   tu stesso sulla pagina per l’utente del media server: dare un nome a una persona condivisa con
   lui (solo per quell’utente) e accettare un invito in un gruppo.
 - **Ricostruibile.** Le cartelle per i media server possono essere eliminate e ricostruite.
+- **Chiede a GitHub solo l'ultima versione.** Due volte al giorno il server chiede a GitHub il
+  numero dell'ultima versione, per mostrare sulla pagina che ne è uscita una più recente. GitHub
+  vede l'indirizzo IP del server; non vengono inviati foto, nomi né indirizzi. Si può disattivare
+  nella pagina «Stato».
 
 ## Presentazioni
 

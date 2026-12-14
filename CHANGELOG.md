@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is 0.x, anything may change
 between releases.
 
+## [Unreleased]
+
+### Added
+
+- **The page tells when a newer version is out**: a note in the header with a link to the release
+  notes, which can be hidden until the next version, and an Updates section on the status page
+  with the version installed, the last check and Check now. Twice a day the server asks GitHub for
+  the number of the latest release; GitHub sees the IP address of the server, and nothing else is
+  sent. On by default; it can be turned off there, for the whole installation.
+
 ## [0.6.0] - 2026-12-06
 
 ### Changed

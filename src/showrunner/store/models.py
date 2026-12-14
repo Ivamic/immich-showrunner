@@ -217,6 +217,22 @@ class SlideshowSettingRow(Base):
     schedule: Mapped[list[int] | None] = mapped_column(JSONB, default=None)
 
 
+class UpdateCheckRow(Base):
+    """Whether a newer release is out (`showrunner.updates`): one row. Without it, the check is
+    on and has not run yet."""
+
+    __tablename__ = "update_check"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # The latest release found, e.g. "0.6.1", and the page of its release notes.
+    latest: Mapped[str | None] = mapped_column(String(64), default=None)
+    url: Mapped[str | None] = mapped_column(Text, default=None)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Why the last check failed: "unreachable", "http_<status>" or "bad_answer".
+    error: Mapped[str | None] = mapped_column(String(32), default=None)
+
+
 class AlbumSlideshowRow(Base):
     """The slideshows of an album as the user chose them, and what the last pass planned."""
 

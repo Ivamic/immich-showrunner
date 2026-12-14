@@ -297,5 +297,22 @@
 	"slideshow_plan_faces": "Gesichter: {count}",
 	"slideshow_plan_like_group": "ähnlich zum gewählten {value}",
 	"slideshow_plan_like_previous": "ähnlich zum vorigen {value}",
-	"slideshow_plan_junk": "wie Screenshot oder Dokument {value}"
+	"slideshow_plan_junk": "wie Screenshot oder Dokument {value}",
+	"update_badge": "Version {version} ist da",
+	"update_badge_short": "Update {version}",
+	"update_badge_hint": "Was neu ist und wie du aktualisierst",
+	"update_dismiss": "Bis zur nächsten Version ausblenden",
+	"updates_heading": "Updates",
+	"updates_hint": "Für alle Nutzer dieser Installation.",
+	"updates_current": "Version der App: {version}",
+	"updates_enable": "Nach Updates suchen",
+	"updates_privacy": "Zweimal am Tag fragt der Server bei GitHub die Nummer der neuesten Version ab. GitHub sieht die IP-Adresse des Servers; es werden keine Fotos oder Daten gesendet.",
+	"updates_check_now": "Jetzt prüfen",
+	"updates_checked": "geprüft {when}",
+	"updates_latest": "Du hast die neueste Version.",
+	"updates_newer": "Version {version} ist da.",
+	"updates_whats_new": "Was ist neu",
+	"updates_none_yet": "Noch keine Veröffentlichung zum Vergleich.",
+	"updates_error_unreachable": "GitHub war nicht erreichbar.",
+	"updates_error": "Die Prüfung ist fehlgeschlagen ({code})."
 }

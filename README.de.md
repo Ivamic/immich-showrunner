@@ -108,6 +108,10 @@ oder Kodi.
   ihm geteilten Person einen Namen geben (nur für diesen Benutzer) und eine Einladung in eine
   Gruppe annehmen.
 - **Wiederherstellbar.** Die Ordner für die Medienserver können gelöscht und neu aufgebaut werden.
+- **Fragt GitHub nur nach der neuesten Version.** Zweimal am Tag fragt der Server bei GitHub die
+  Nummer der neuesten Version ab, um auf der Seite zu zeigen, dass eine neuere da ist. GitHub sieht
+  die IP-Adresse des Servers; Fotos, Namen oder Adressen werden nicht gesendet. Abschaltbar auf der
+  Seite „Status“.
 
 ## Diashows
 
