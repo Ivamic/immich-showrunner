@@ -3,7 +3,7 @@
 scheduler of the server."""
 
 import logging
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from functools import cache
 from pathlib import PurePosixPath
 from uuid import UUID
@@ -250,6 +250,7 @@ async def sync_once(
             artwork=artwork,
             slideshow=slideshow,
             specials=specials,
+            on_slideshow=None if dry_run else _media_servers_told(settings, sessions),
         )
         if dry_run:
             await session.rollback()
@@ -261,6 +262,46 @@ async def sync_once(
         elif report.target == KODI:
             notes.extend(await tell_kodi_of(settings, sessions, report))
     return reports, notes
+
+
+def _media_servers_told(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession]
+) -> Callable[[frozenset[UUID]], Awaitable[None]]:
+    """What tells the media servers about a slideshow written in the middle of a pass, so that
+    it shows at once and not when the pass ends."""
+
+    async def tell(visible: frozenset[UUID]) -> None:
+        await tell_media_servers_now(settings, sessions, visible)
+
+    return tell
+
+
+async def tell_media_servers_now(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession], visible: Collection[UUID]
+) -> None:
+    """Tell Jellyfin and Kodi about the shows queued for them, in the middle of a pass. Only the
+    shows: their people are taken care of at the end. A failure is only logged; the shows stay
+    queued and are told at the end of the pass."""
+    jellyfin = jellyfin_client(settings)
+    if jellyfin is not None:
+        async with sessions() as session:
+            try:
+                async with jellyfin:
+                    await catch_up_jellyfin(
+                        jellyfin, Registry(session), jellyfin_output_path(settings), visible
+                    )
+            except JellyfinError as exc:
+                await session.rollback()
+                log.info("Jellyfin was not told about a slideshow yet, will be later: %s", exc)
+    kodi = kodi_client(settings)
+    if kodi is not None and settings.kodi_output_path:
+        async with sessions() as session:
+            try:
+                async with kodi:
+                    await catch_up_kodi(kodi, Registry(session), settings.kodi_output_path)
+            except KodiError as exc:  # KodiUnreachableError too: a TV box that is off
+                await session.rollback()
+                log.info("Kodi was not told about a slideshow yet, will be later: %s", exc)
 
 
 async def tell_kodi_of(

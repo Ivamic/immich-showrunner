@@ -26,6 +26,7 @@ from showrunner.immich.client import ImmichClient
 from showrunner.model.naming import WHOLE_ALBUM, special_file_stem
 from showrunner.model.show import Options, SeasonMode, Show, Special
 from showrunner.slideshow.plan import Clip
+from showrunner.slideshow.render import RenderError
 from showrunner.slideshow.score import Track
 from showrunner.store.registry import Registry
 from showrunner.sync.executor import Executor, Result
@@ -267,6 +268,7 @@ async def one_pass(
             full=kw.get("full", False),
             slideshow=FakeSlideshow(),
             specials=specials,
+            on_slideshow=kw.get("on_slideshow"),
         )
     return report
 
@@ -472,6 +474,73 @@ async def test_what_the_time_does_not_allow_waits_for_the_next_pass(
 
 
 @pytest.mark.anyio
+async def test_each_slideshow_is_written_and_told_before_the_next_is_drawn(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023, 2024))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    specials = FakeSpecials(data)
+    seen: list[list[str]] = []
+    told: list[frozenset[UUID]] = []
+
+    async def while_drawing() -> None:
+        seen.append(sorted(specials_in(out)))
+
+    async def tell(visible: frozenset[UUID]) -> None:
+        told.append(visible)
+        # Committed before the media server is told: another session sees the files.
+        assert await Registry(session).entries("jellyfin")
+
+    specials.while_drawing = while_drawing
+    report = await one_pass(immich, session, out, specials, on_slideshow=tell)
+    assert report.ok
+    assert specials.made == ["2024-0", "2023-0"], "the newest year first"
+    first = "20241231-235900 Photos 2024 [slideshow 2024 0]"
+    assert seen == [[], [f"{first}.mp4", f"{first}.nfo"]], "2024 is there while 2023 is drawn"
+    assert told == [frozenset({album_id(1)})] * 2, "once per slideshow"
+    assert report.slideshows_drawn == 2
+
+
+class FailingSpecials(FakeSpecials):
+    """Can not draw the slideshow of one year."""
+
+    def __init__(self, data_dir: Path, year: int) -> None:
+        super().__init__(data_dir)
+        self.year = year
+
+    async def draw(
+        self, immich: ImmichClient, special: Special, album_id: UUID | None = None, queue: int = 0
+    ) -> tuple[Path, str]:
+        if special.year == self.year:
+            raise RenderError("broken")
+        return await super().draw(immich, special, album_id, queue)
+
+
+@pytest.mark.anyio
+async def test_a_slideshow_that_fails_leaves_the_ones_drawn_before_it_written(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023, 2024))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    report = await one_pass(immich, session, out, FailingSpecials(data, 2023))
+    assert sorted(specials_in(out)) == [
+        "20241231-235900 Photos 2024 [slideshow 2024 0].mp4",
+        "20241231-235900 Photos 2024 [slideshow 2024 0].nfo",
+    ]
+    assert report.slideshows_drawn == 1
+    assert report.slideshows_waiting == 1
+    assert len(report.slideshows_failed) == 1
+    assert album_id(1) in report.failed_albums, "read again next time"
+    # The next pass draws only what is missing.
+    later = FakeSpecials(data)
+    await one_pass(immich, session, out, later)
+    assert later.made == ["2023-0"]
+    assert len(specials_in(out)) == 4
+
+
+@pytest.mark.anyio
 async def test_slideshows_wait_for_their_hours(session: AsyncSession, tmp_path: Path) -> None:
     """Outside the hours of the schedule no slideshow is begun (D-114); in them, it is."""
     immich = photo_album(years=(2023,))
@@ -507,7 +576,11 @@ async def test_a_year_with_too_few_photos_gets_no_slideshow(
 
 
 async def store_pass(
-    immich: FakeImmich, session: AsyncSession, tmp_path: Path, specials: FakeSpecials
+    immich: FakeImmich,
+    session: AsyncSession,
+    tmp_path: Path,
+    specials: FakeSpecials,
+    on_slideshow: Callable[[frozenset[UUID]], Awaitable[None]] | None = None,
 ) -> list[Any]:
     from showrunner.targets.specials import SlideshowStore
 
@@ -528,6 +601,7 @@ async def store_pass(
             full=False,
             slideshow=FakeSlideshow(),
             specials=specials,
+            on_slideshow=on_slideshow,
         )
 
 
@@ -548,6 +622,34 @@ async def test_slideshows_lie_in_their_folder_and_the_outputs_link_to_them(
     assert os.readlink(link) == f"/media/slideshows/Holidays [imm-00000001]/{name}.mp4"
     assert link.with_suffix(".nfo").exists()
     assert specials.made == ["2023-0"], "drawn once, for the folder"
+
+
+@needs_links
+@pytest.mark.anyio
+async def test_a_slideshow_is_linked_as_soon_as_it_is_drawn(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023, 2024))
+    specials = FakeSpecials(tmp_path / "data")
+    seen: list[list[str]] = []
+
+    async def while_drawing() -> None:
+        seen.append(sorted(p.name for p in (tmp_path / "out").rglob("Specials/*")))
+
+    specials.while_drawing = while_drawing
+    told: list[frozenset[UUID]] = []
+
+    async def tell(visible: frozenset[UUID]) -> None:
+        told.append(visible)
+
+    reports = await store_pass(immich, session, tmp_path, specials, tell)
+    first = "20241231-235900 Photos 2024 [slideshow 2024 0]"
+    assert seen == [[], [f"{first}.mp4", f"{first}.nfo"]], "linked while 2023 is drawn"
+    assert specials.made == ["2024-0", "2023-0"], "each drawn once, for all outputs"
+    assert len(told) == 2
+    store, jellyfin = reports
+    assert store.slideshows_drawn == 2 and jellyfin.created >= 4
+    assert album_id(1) in await Registry(session).pending("jellyfin")
 
 
 @needs_links

@@ -5,9 +5,9 @@ If Immich can not be read completely, the pass stops before anything is planned:
 could not be read must never look like an album without videos."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from showrunner.immich.client import (
@@ -18,7 +18,7 @@ from showrunner.immich.client import (
 )
 from showrunner.immich.models import Album, Asset
 from showrunner.model.naming import show_folder_name
-from showrunner.model.show import Options, SeasonMode, Show, Skipped, build_show
+from showrunner.model.show import Options, SeasonMode, Show, Skipped, Special, build_show
 from showrunner.store.registry import Registry
 from showrunner.sync.artwork import ArtworkContext, ArtworkError, ArtworkPlan, plan_artwork
 from showrunner.sync.executor import (
@@ -29,7 +29,7 @@ from showrunner.sync.executor import (
     UnsafePathError,
     empty_trash,
 )
-from showrunner.sync.plan import Action, ActionType, Plan, make_plan
+from showrunner.sync.plan import Action, ActionType, Entry, Plan, make_plan
 from showrunner.sync.slideshow import (
     PhotoReport,
     SlideshowContext,
@@ -106,6 +106,27 @@ class Output:
     target: Target
     executor: Executor | None
     notify: bool = False
+
+
+@dataclass
+class _Held:
+    """What one output holds back until a slideshow is drawn: the planned actions on the drawn
+    file and its NFO, and the links to it in the folder of slideshows with their NFOs (not planned
+    yet: the file they point to is not there), with what the registry holds for those paths."""
+
+    actions: list[Action] = field(default_factory=list)
+    links: list[DesiredFile] = field(default_factory=list)
+    entries: dict[PurePosixPath, Entry] = field(default_factory=dict)
+
+    def versions(self) -> set[str]:
+        return {_version(a.desired) for a in self.actions if _version(a.desired)} | {
+            _version(f) for f in self.links if _version(f)
+        }
+
+
+SlideshowWritten = Callable[[frozenset[UUID]], Awaitable[None]]
+"""Called after each slideshow is written and committed, with the albums visible in the pass:
+to tell the media servers at once rather than at the end of the pass."""
 
 
 @dataclass
@@ -188,13 +209,14 @@ async def apply_output(
     force: bool = False,
     pictures: dict[ImageSource, bytes] | None = None,
     artwork: ArtworkContext | None = None,
-    specials: SpecialsContext | None = None,
     ready_slideshows: frozenset[PurePosixPath] | None = None,
     renewed: frozenset[UUID] = frozenset(),
+    held: _Held | None = None,
 ) -> SyncReport:
-    """Bring the output folder of one target in line with `view`. Nothing is committed here.
-    `pictures` keeps what was downloaded or drawn for one target, so that another takes it
-    from there."""
+    """Bring the output folder of one target in line with `view`, all but the slideshows still to
+    be drawn: those wait in `held` (see `_write_drawn`). Nothing is committed here. `pictures`
+    keeps what was downloaded or drawn for one target, so that another takes it from there."""
+    held = _Held() if held is None else held
     name = output.target.name
     report = SyncReport(
         dry_run=output.executor is None,
@@ -210,8 +232,10 @@ async def apply_output(
     for show, folder in view.shows:
         desired.extend(output.target.files(show, folder, view.artwork.shows.get(show.album_id)))
     if ready_slideshows is not None:
-        desired = _linked_when_drawn(desired, ready_slideshows, report)
+        desired, held.links = _linked_when_drawn(desired, ready_slideshows)
     recorded = await registry.entries(name)
+    waiting = {file.path for file in held.links}
+    held.entries = {entry.path: entry for entry in recorded if entry.path in waiting}
     plan = make_plan(
         desired,
         recorded,
@@ -253,32 +277,10 @@ async def apply_output(
 
     cache = {} if pictures is None else pictures
     actions = await _with_pictures(immich, plan.actions, report, cache, artwork)
-    actions = await _with_videos(immich, actions, report, specials)
+    actions, held.actions = _hold_videos(actions)
     executor.ensure_marker()
     for action in actions:
-        try:
-            outcome = executor.apply(action)
-        except (UnsafePathError, OSError) as exc:
-            report.failed_albums.add(action.album_id)
-            report.errors.append(f"{name}: {action.type.value} {action.path}: {exc}")
-            log.error("%s: %s %s failed: %s", name, action.type.value, action.path, exc)
-            continue
-        if outcome.result is Result.FOREIGN:
-            report.foreign.append(outcome)
-            log.warning("%s: %s: %s; left alone", name, action.path, outcome.detail)
-        if outcome.forget:
-            await registry.forget(action.path, name)
-        elif outcome.record and action.desired is not None:
-            await registry.record(action.desired, name)
-        if outcome.result is Result.DONE:
-            if action.type is ActionType.CREATE:
-                report.created += 1
-            elif action.type is ActionType.REPLACE:
-                report.replaced += 1
-                if action.kind is FileKind.VIDEO:
-                    report.renewed_albums.add(action.album_id)
-            else:
-                report.removed += 1
+        await _apply(executor, action, report, registry, name)
     # A slideshow drawn again in the folder of slideshows: the link here did not change, the
     # show did.
     others = {a for a in renewed if a in view.folders and a not in plan.changed_albums}
@@ -317,10 +319,15 @@ async def sync_outputs(
     artwork: ArtworkContext | None = None,
     slideshow: SlideshowContext | None = None,
     specials: SpecialsContext | None = None,
+    on_slideshow: SlideshowWritten | None = None,
 ) -> list[SyncReport]:
     """One pass for every output. A dry run (no output has an executor) writes nothing, neither
     to the disks nor to the database. With `artwork`, the shows get pictures drawn from the
-    frames of their videos. With `slideshow`, the photos of the albums read are looked at."""
+    frames of their videos. With `slideshow`, the photos of the albums read are looked at.
+
+    Everything else is written first; then the slideshows are drawn one by one, and each is
+    written to every output, committed and handed to `on_slideshow` as soon as it is drawn: a
+    slideshow does not wait for the others of the pass."""
     writes = any(output.executor is not None for output in outputs)
     view = await read_immich(immich, registry, options, full=full, record_shows=writes)
     if slideshow is not None and writes:
@@ -372,7 +379,9 @@ async def sync_outputs(
     ready: frozenset[PurePosixPath] | None = None
     renewed: set[UUID] = set()
     reports = []
-    for output in sorted(outputs, key=lambda o: o.target.name != SLIDESHOWS):
+    ordered = sorted(outputs, key=lambda o: o.target.name != SLIDESHOWS)
+    helds = [_Held() for _ in ordered]
+    for output, held in zip(ordered, helds, strict=True):
         report = await apply_output(
             view,
             output,
@@ -381,14 +390,23 @@ async def sync_outputs(
             force=force,
             pictures=pictures,
             artwork=artwork,
-            specials=specials,
             ready_slideshows=ready,
             renewed=frozenset(renewed),
+            held=held,
         )
         reports.append(report)
         if output.target.name == SLIDESHOWS:
             ready = frozenset(e.path for e in await registry.entries(SLIDESHOWS))
             renewed |= report.renewed_albums
+    if writes:
+        await _draw_held(
+            immich,
+            registry,
+            view,
+            list(zip(ordered, reports, helds, strict=True)),
+            specials,
+            on_slideshow,
+        )
     if specials is not None:
         specials.clean()
     for output in outputs:
@@ -472,76 +490,186 @@ async def _with_pictures(
 
 
 def _linked_when_drawn(
-    desired: list[DesiredFile], ready: frozenset[PurePosixPath], report: SyncReport
-) -> list[DesiredFile]:
-    """No link to a slideshow that is not in the folder of slideshows yet (it waits for a later
-    pass), nor its NFO; its album is read again next time."""
+    desired: list[DesiredFile], ready: frozenset[PurePosixPath]
+) -> tuple[list[DesiredFile], list[DesiredFile]]:
+    """The files to plan now, and those held back: a link to a slideshow that is not in the
+    folder of slideshows yet, and its NFO, wait until it is drawn (later in the pass, or in a
+    later one)."""
     waiting: set[PurePosixPath] = set()
     for file in desired:
         if file.video is None or file.kind is not FileKind.LINK or file.link_target is None:
             continue
         if PurePosixPath(*file.link_target.parts[-2:]) not in ready:
             waiting.add(file.path)
-            report.failed_albums.add(file.album_id)
-    skipped = waiting | {path.with_suffix(".nfo") for path in waiting}
-    return [file for file in desired if file.path not in skipped]
+    held = waiting | {path.with_suffix(".nfo") for path in waiting}
+    return (
+        [file for file in desired if file.path not in held],
+        [file for file in desired if file.path in held],
+    )
 
 
-async def _with_videos(
-    immich: ImmichClient,
-    actions: list[Action],
-    report: SyncReport,
-    specials: SpecialsContext | None,
-) -> list[Action]:
-    """Draw the slideshows that have to be written, the newest years first, as long as the time
-    of the pass allows. One that is not drawn is left for the next pass with its NFO, and its
-    album is not stamped; the slideshow drawn before stays in the output folder meanwhile."""
-    wanted = [
-        a
+def _hold_videos(actions: Sequence[Action]) -> tuple[list[Action], list[Action]]:
+    """The actions to carry out now, and those held until their slideshow is drawn: the writing
+    of a slideshow and of its NFO. Removals are never held."""
+    videos = {
+        a.path
         for a in actions
         if a.kind is FileKind.VIDEO and a.type is not ActionType.REMOVE and a.desired is not None
-    ]
-    if not wanted:
-        return actions
-    drawn: dict[PurePosixPath, Action] = {}
-    left: set[PurePosixPath] = set()
-    ordered = sorted(wanted, key=lambda a: -_year_of(a))
-    for position, action in enumerate(ordered):
-        assert action.desired is not None and action.desired.video is not None
-        special = action.desired.video.special
+    }
+    held = videos | {path.with_suffix(".nfo") for path in videos}
+    now = [a for a in actions if a.path not in held or a.type is ActionType.REMOVE]
+    later = [a for a in actions if a.path in held and a.type is not ActionType.REMOVE]
+    return now, later
+
+
+def _version(file: DesiredFile | None) -> str:
+    return file.video.version if file is not None and file.video is not None else ""
+
+
+async def _apply(
+    executor: Executor, action: Action, report: SyncReport, registry: Registry, name: str
+) -> Outcome | None:
+    """Carry out one action and record what it did; None when it failed (noted in the report)."""
+    try:
+        outcome = executor.apply(action)
+    except (UnsafePathError, OSError) as exc:
+        report.failed_albums.add(action.album_id)
+        report.errors.append(f"{name}: {action.type.value} {action.path}: {exc}")
+        log.error("%s: %s %s failed: %s", name, action.type.value, action.path, exc)
+        return None
+    if outcome.result is Result.FOREIGN:
+        report.foreign.append(outcome)
+        log.warning("%s: %s: %s; left alone", name, action.path, outcome.detail)
+    if outcome.forget:
+        await registry.forget(action.path, name)
+    elif outcome.record and action.desired is not None:
+        await registry.record(action.desired, name)
+    if outcome.result is Result.DONE:
+        if action.type is ActionType.CREATE:
+            report.created += 1
+        elif action.type is ActionType.REPLACE:
+            report.replaced += 1
+            if action.kind is FileKind.VIDEO:
+                report.renewed_albums.add(action.album_id)
+        else:
+            report.removed += 1
+    return outcome
+
+
+async def _draw_held(
+    immich: ImmichClient,
+    registry: Registry,
+    view: "ImmichView",
+    outputs: list[tuple[Output, SyncReport, _Held]],
+    specials: SpecialsContext | None,
+    on_slideshow: SlideshowWritten | None,
+) -> None:
+    """Draw the slideshows the outputs hold back, the newest years first, as long as the time of
+    the pass allows, and write each to every output as soon as it is drawn (the folder of
+    slideshows first, then the links to it). One not drawn is left for the next pass with its
+    NFO, and its album is not stamped; the slideshow drawn before stays meanwhile (D-101)."""
+    wanted: dict[str, tuple[Special, UUID]] = {}
+    for _, _, held in outputs:
+        for action in held.actions:
+            desired = action.desired
+            if action.kind is FileKind.VIDEO and desired is not None and desired.video is not None:
+                wanted.setdefault(desired.video.version, (desired.video.special, desired.album_id))
+    order = sorted(wanted.values(), key=lambda pair: -pair[0].year)
+    for position, (special, album_id) in enumerate(order):
         if specials is None or not (specials.drawn(special.version) or specials.may_begin()):
-            left.add(action.path)
             continue
         try:
             path, digest = await specials.draw(
-                immich,
-                special,
-                action.desired.video.album_id,
-                queue=len(ordered) - position - 1,
+                immich, special, album_id, queue=len(order) - position - 1
             )
         except (RenderError, ImmichError, OSError) as exc:
-            report.slideshows_failed.append(f"{action.path}: {exc}")
-            log.warning("slideshow %s not drawn: %s", action.path, exc)
-            left.add(action.path)
+            for _, report, held in outputs:
+                for action in held.actions:
+                    if (
+                        action.kind is FileKind.VIDEO
+                        and _version(action.desired) == special.version
+                    ):
+                        report.slideshows_failed.append(f"{action.path}: {exc}")
+            log.warning("slideshow %s of album %s not drawn: %s", special.title, album_id, exc)
             continue
-        drawn[action.path] = replace(
-            action, desired=replace(action.desired, drawn=path, drawn_hash=digest)
-        )
-    report.slideshows_drawn += len(drawn)
-    report.slideshows_waiting += len(left)
-    skipped = left | {path.with_suffix(".nfo") for path in left}
-    result = []
+        renewed = False
+        for output, report, held in outputs:
+            renewed |= await _write_drawn(
+                output, report, held, registry, view, special, album_id, (path, digest), renewed
+            )
+        await registry.commit()
+        if on_slideshow is not None:
+            await on_slideshow(view.visible)
+    for _, report, held in outputs:
+        report.slideshows_waiting += sum(1 for a in held.actions if a.kind is FileKind.VIDEO)
+        report.failed_albums |= {a.album_id for a in held.actions}
+        report.failed_albums |= {f.album_id for f in held.links}
+
+
+async def _write_drawn(
+    output: Output,
+    report: SyncReport,
+    held: _Held,
+    registry: Registry,
+    view: "ImmichView",
+    special: Special,
+    album_id: UUID,
+    drawn: tuple[Path, str],
+    renewed: bool,
+) -> bool:
+    """Write one drawn slideshow to one output: the file (or the link to it in the folder of
+    slideshows, which was written first) and its NFO. Returns whether it replaced a slideshow
+    drawn before (in the folder of slideshows: the links stay, the shows changed)."""
+    executor = output.executor
+    if executor is None:
+        return False
+    name = output.target.name
+    version = special.version
+    if version not in held.versions():
+        if renewed and output.notify and album_id in view.folders:
+            # Drawn again in the folder of slideshows: the link here is the same, the show not.
+            await registry.mark_pending({album_id}, name)
+            report.changed_folders[album_id] = view.folders[album_id]
+        return False
+    videos = {
+        a.path for a in held.actions if a.kind is FileKind.VIDEO and _version(a.desired) == version
+    }
+    mine = {*videos, *(p.with_suffix(".nfo") for p in videos)}
+    actions = [a for a in held.actions if a.path in mine]
+    links = {f.path for f in held.links if f.kind is FileKind.LINK and _version(f) == version}
+    if links:
+        ready = {e.path for e in await registry.entries(SLIDESHOWS)}
+        links = {
+            f.path
+            for f in held.links
+            if f.path in links
+            and f.link_target is not None
+            and PurePosixPath(*f.link_target.parts[-2:]) in ready
+        }
+    linked = {*links, *(p.with_suffix(".nfo") for p in links)}
+    files = [f for f in held.links if f.path in linked]
+    entries = [held.entries[f.path] for f in files if f.path in held.entries]
+    actions += make_plan(files, entries).actions
+    held.actions = [a for a in held.actions if a.path not in mine]
+    held.links = [f for f in held.links if f.path not in linked]
+    replaced = False
+    albums: set[UUID] = set()
     for action in actions:
-        if action.path in skipped and action.type is not ActionType.REMOVE:
-            report.failed_albums.add(action.album_id)
+        if action.kind is FileKind.VIDEO and action.desired is not None:
+            action = replace(
+                action, desired=replace(action.desired, drawn=drawn[0], drawn_hash=drawn[1])
+            )
+        outcome = await _apply(executor, action, report, registry, name)
+        if outcome is None:
             continue
-        result.append(drawn.get(action.path, action))
-    return result
-
-
-def _year_of(action: Action) -> int:
-    video = action.desired.video if action.desired is not None else None
-    return video.special.year if video is not None else 0
+        albums.add(action.album_id)
+        if action.kind is FileKind.VIDEO and outcome.result is Result.DONE:
+            report.slideshows_drawn += 1
+            replaced |= action.type is ActionType.REPLACE
+    if output.notify and albums:
+        await registry.mark_pending(albums, name)
+        report.changed_folders.update({a: view.folders[a] for a in albums if a in view.folders})
+    return replaced
 
 
 async def _cover(immich: ImmichClient, album: Album, videos: list[Asset]) -> Asset | None:

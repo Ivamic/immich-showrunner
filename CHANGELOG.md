@@ -15,6 +15,13 @@ between releases.
   the number of the latest release; GitHub sees the IP address of the server, and nothing else is
   sent. On by default; it can be turned off there, for the whole installation.
 
+### Changed
+
+- **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
+  from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
+  away. Before, the slideshows drawn in a pass all waited for the last of them, and the media
+  server heard of them only when the pass ended.
+
 ## [0.6.0] - 2026-12-06
 
 ### Changed
