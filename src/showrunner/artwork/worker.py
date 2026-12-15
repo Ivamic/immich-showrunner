@@ -117,18 +117,33 @@ def _embedder(model: str) -> Any:
     return Embedder(Path(model))
 
 
+@cache
+def _geocalib(model: str) -> Any:
+    from showrunner.slideshow.horizon import GeoCalib
+
+    return GeoCalib(Path(model))
+
+
 def photo_look_task(
-    asset_id: str, content: bytes, model: str | None
-) -> tuple[dict[str, Any], bytes | None]:
-    """The look of a photo for slideshows, as kept in the database, and its embedding when the
-    model is given. Raises PhotoError."""
+    asset_id: str, content: bytes, model: str | None, horizon_model: str | None = None
+) -> tuple[dict[str, Any], bytes | None, dict[str, Any] | None]:
+    """The look of a photo for slideshows, as kept in the database, its embedding when the CLIP
+    model is given, and how it is turned when the model of GeoCalib is. Raises PhotoError."""
+    import numpy as np
+
     from showrunner.slideshow.embed import pack
+    from showrunner.slideshow.horizon import measure
     from showrunner.slideshow.photos import look_at_picture, open_photo
 
     picture, given_side = open_photo(content)
     look = look_at_picture(asset_id, picture, given_side, _detector())
     embedding = pack(_embedder(model).embed(picture)) if model is not None else None
-    return look.to_dict(), embedding
+    horizon = (
+        measure(np.asarray(picture), _geocalib(horizon_model)).to_dict()
+        if horizon_model is not None
+        else None
+    )
+    return look.to_dict(), embedding, horizon
 
 
 def render_task(

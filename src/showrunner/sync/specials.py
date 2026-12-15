@@ -258,6 +258,7 @@ async def plan_specials(
                 if choice is not None and choice.places is not None
                 else context.places
             ),
+            level=choice.level_horizon if choice is not None else True,
         )
         clips = music_in_turn(clips, pieces)
         specials = specials_of(show, clips, style)

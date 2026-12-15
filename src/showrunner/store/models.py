@@ -176,6 +176,10 @@ class PhotoLookRow(Base):
     # there, so that the photo is looked at again once it is.
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
     embedding_model: Mapped[str | None] = mapped_column(Text, default=None)
+    # How the photo is turned (`showrunner.slideshow.horizon.Horizon`) and the model of GeoCalib
+    # it was measured with; empty while the model is not there, as for the embedding.
+    horizon: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
+    horizon_model: Mapped[str | None] = mapped_column(Text, default=None)
     analysed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -247,6 +251,8 @@ class AlbumSlideshowRow(Base):
     music_seed: Mapped[int] = mapped_column(default=0, server_default="0")
     # The places under the title: True or False for this album; None: as the settings say.
     places: Mapped[bool | None] = mapped_column(default=None)
+    # Photos with a tilted horizon are turned level (D-134).
+    level_horizon: Mapped[bool] = mapped_column(default=True, server_default=true())
     # The mood its photos suggest and the slideshows of the last pass (for the page).
     auto_mood: Mapped[str | None] = mapped_column(String(16), default=None)
     planned: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")

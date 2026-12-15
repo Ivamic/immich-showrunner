@@ -32,6 +32,7 @@ from showrunner.artwork.paint import Frame, rgba
 from showrunner.artwork.render import render
 from showrunner.artwork.style import OutputKind, Style, text_block
 from showrunner.artwork.text import font
+from showrunner.slideshow.horizon import level_image, scale
 from showrunner.slideshow.photos import open_photo
 from showrunner.slideshow.plan import Clip, Layout, Rect, Shot, Transition
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, music_line
@@ -288,10 +289,16 @@ class _Pictures:
             # Opened once small to learn its shape, then at the size the camera needs.
             probe, _ = open_photo(content, 256)
             aspect = probe.width / max(1, probe.height)
-            picture, _ = open_photo(content, _needed_side(shot, aspect, self._options))
+            side = _needed_side(shot, aspect, self._options)
+            if shot.level:
+                # Turned and enlarged to fill its frame: more pixels for the same detail.
+                side = min(MAX_SIDE, math.ceil(side * scale(shot.level, aspect)))
+            picture, _ = open_photo(content, side)
         except (OSError, ValueError) as exc:
             raise RenderError(f"the photo {key} could not be read: {exc}") from exc
         bgr = cv2.cvtColor(np.asarray(picture), cv2.COLOR_RGB2BGR)
+        if shot.level:
+            bgr = level_image(bgr, shot.level)
         background = _blurred(bgr, self._options) if shot.layout is Layout.BLURRED else None
         return _Picture(bgr, background)
 

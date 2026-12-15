@@ -193,3 +193,46 @@ def test_the_credits_are_drawn_readably_in_every_style() -> None:
     light = PilImage.new("RGB", (100, 100), (240, 235, 225))
     assert _readable((107, 74, 47, 255), light, 0, 100) == (107, 74, 47, 255), "the style's own"
     assert _contrast(_luminance((255, 255, 255)), _luminance((0, 0, 0))) == pytest.approx(21)
+
+
+def test_a_tilted_photo_is_drawn_level(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    import cv2
+
+    from showrunner.slideshow.horizon import lines
+
+    # Lines of a building, the content turned 4 degrees counter-clockwise.
+    grid = np.full((900, 1200, 3), 210, np.uint8)
+    for y in range(120, 800, 100):
+        cv2.line(grid, (60, y), (1140, y), (20, 20, 20), 5)
+    for x in range(150, 1100, 140):
+        cv2.line(grid, (x, 60), (x, 840), (20, 20, 20), 5)
+    turned = cv2.warpAffine(
+        grid, cv2.getRotationMatrix2D((600, 450), 4.0, 1.0), (1200, 900), borderValue=(210,) * 3
+    )
+    files = {}
+    photos = []
+    for n in range(1, 7):
+        path = tmp_path / f"g{n}.jpg"
+        Image.fromarray(turned).save(path, quality=95)
+        files[str(asset_id(n))] = path
+        photos.append(plan_photo(n, (1200, 900)))
+    (clip,) = plan_album(album_id(1), "Trip", photos)
+    options = RenderOptions(width=640, height=360, fps=5, preset="ultrafast", threads=1)
+    shot = next(s for s in clip.shots if s.kind == "photo")
+
+    def middle(level: float) -> np.ndarray:
+        turned = replace(
+            clip, shots=tuple(replace(s, level=level) if s is shot else s for s in clip.shots)
+        )
+        out = tmp_path / f"level{level}.mp4"
+        render_clip(turned, files, STYLE, out, options)
+        with av.open(str(out)) as file:
+            frames = [f.to_ndarray(format="rgb24") for f in file.decode(video=0)]
+        return frames[round((shot.start + shot.seconds / 2) * options.fps)]
+
+    tilt, _ = lines(middle(0.0))
+    level, _ = lines(middle(4.0))
+    assert tilt == pytest.approx(4.0, abs=0.5)
+    assert level == pytest.approx(0.0, abs=0.5)

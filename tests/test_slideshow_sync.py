@@ -266,7 +266,7 @@ async def one_pass(
             outputs=[Output(JellyfinLayout(), Executor(out, [PurePosixPath("/mnt/immich")]))],
             options=OPTIONS,
             full=kw.get("full", False),
-            slideshow=FakeSlideshow(),
+            slideshow=kw.get("slideshow") or FakeSlideshow(),
             specials=specials,
             on_slideshow=kw.get("on_slideshow"),
         )
@@ -538,6 +538,30 @@ async def test_a_slideshow_that_fails_leaves_the_ones_drawn_before_it_written(
     await one_pass(immich, session, out, later)
     assert later.made == ["2023-0"]
     assert len(specials_in(out)) == 4
+
+
+@pytest.mark.anyio
+async def test_tilted_photos_are_levelled_unless_the_album_says_no(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    first = FakeSpecials(data)
+    await one_pass(immich, session, out, first, slideshow=FakeSlideshow(horizon=True))
+    (clip,) = first.clips
+    turns = [s.level for s in clip.shots if s.kind == "photo"]
+    assert turns and all(t == pytest.approx(2.1) for t in turns), "measured as TILTED"
+
+    registry = Registry(session)
+    await registry.save_album_slideshow(album_id(1), level_horizon=False)
+    await registry.commit()
+    album = next(iter(immich.albums))
+    immich.touch(album, "2026-02-01T00:00:00.000Z")
+    off = FakeSpecials(data)
+    await one_pass(immich, session, out, off, slideshow=FakeSlideshow(horizon=True))
+    (again,) = off.clips
+    assert all(s.level == 0.0 for s in again.shots), "switched off: drawn again, not turned"
 
 
 @pytest.mark.anyio

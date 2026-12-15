@@ -194,6 +194,8 @@ class AlbumSlideshowOut(BaseModel):
     auto_mood: Mood | None
     places: bool | None
     """The places under the title for this album; None: as the settings say."""
+    level_horizon: bool = True
+    """Photos with a tilted horizon are turned level (D-134)."""
     slideshows: list[SlideshowOut]
 
 
@@ -201,6 +203,7 @@ class AlbumSlideshowIn(BaseModel):
     enabled: bool | None = None
     mood: Mood | None = None
     places: bool | None = None
+    level_horizon: bool | None = None
     other_music: bool = False
 
 
@@ -255,6 +258,7 @@ async def album_slideshow(
         mood=choice.mood if choice is not None else None,
         auto_mood=choice.auto_mood if choice is not None else None,
         places=choice.places if choice is not None else None,
+        level_horizon=choice.level_horizon if choice is not None else True,
         slideshows=slideshows,
     )
 
@@ -315,7 +319,8 @@ async def choose(
     albums: AlbumsDep,
 ) -> AlbumSlideshowOut:
     """Keep a choice; the next pass plans and draws it. A field left out stays as it was;
-    `null` gives `enabled`, `mood` and `places` back to the settings and the photos."""
+    `null` gives `enabled`, `mood` and `places` back to the settings and the photos, and turns
+    `level_horizon` back on."""
     registry = Registry(db)
     await row_for(registry, albums, album_id)
     current = (await registry.album_slideshows()).get(album_id)
@@ -327,6 +332,8 @@ async def choose(
         values["mood"] = body.mood
     if "places" in sent:
         values["places"] = body.places
+    if "level_horizon" in sent:
+        values["level_horizon"] = body.level_horizon is not False
     if body.other_music:
         values["music_seed"] = (current.music_seed if current is not None else 0) + 1
     if values:

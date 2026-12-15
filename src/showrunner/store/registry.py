@@ -239,6 +239,8 @@ class Registry:
         failed: bool = False,
         embedding: bytes | None = None,
         embedding_model: str | None = None,
+        horizon: dict[str, Any] | None = None,
+        horizon_model: str | None = None,
     ) -> None:
         values = {
             "asset_id": asset_id,
@@ -248,6 +250,8 @@ class Registry:
             "failed": failed,
             "embedding": embedding,
             "embedding_model": embedding_model,
+            "horizon": horizon,
+            "horizon_model": horizon_model,
             "analysed_at": func.now(),
         }
         statement = insert(PhotoLookRow).values(**values)

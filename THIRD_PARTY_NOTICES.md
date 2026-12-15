@@ -120,6 +120,19 @@ after `DBNDownBeatTrackingProcessor` of [madmom](https://github.com/CPJKU/madmom
 Austrian Research Institute for Artificial Intelligence (OFAI), Vienna, Austria; BSD 2-Clause
 License), in `src/showrunner/slideshow/dbn.py`.
 
+## GeoCalib model for levelling the horizon
+
+Not part of the image: downloaded on first use from a fixed revision of
+[`ivamic/geocalib-pinhole-onnx`](https://huggingface.co/ivamic/geocalib-pinhole-onnx) into the data
+volume of the app, and checked by SHA-256. [GeoCalib](https://github.com/cvg/GeoCalib) — "GeoCalib:
+Learning Single-image Calibration with Geometric Optimization" by Alexander Veicht, Paul-Edouard
+Sarlin, Philipp Lindenberger and Marc Pollefeys (ECCV 2024). The weights (`geocalib-pinhole.tar`
+of release v1.0) are licensed under the Creative Commons Attribution 4.0 International License
+(CC BY 4.0); the file is their network exported to ONNX by `tools/export_geocalib.py`, with the
+random bases of its NMF layer drawn once from a fixed seed — otherwise unchanged. The code of
+GeoCalib is licensed under the Apache License 2.0; its optimizer (`geocalib/lm_optimizer.py`) is
+written again in numpy in `src/showrunner/slideshow/horizon.py`.
+
 ## Portrait in the tests
 
 `tests/data/portrait.jpg` is a reduced copy of

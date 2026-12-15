@@ -240,6 +240,8 @@
 	"album_slideshow_places_global_off": "As on the Slideshows page (not shown)",
 	"album_slideshow_places_on": "Show",
 	"album_slideshow_places_off": "Do not show",
+	"album_slideshow_level_horizon": "Level the horizon automatically",
+	"album_slideshow_level_horizon_hint": "Photos taken slightly tilted are turned level, a little enlarged; never when a face would be cut.",
 	"album_slideshow_wistful_hint": "Wistful music is chosen only here, never by itself.",
 	"album_slideshow_other_music": "Other music",
 	"album_slideshow_none": "No slideshows yet: a year needs at least 6 photos, and new photos are looked at during the next syncs.",

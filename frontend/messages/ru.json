@@ -240,6 +240,8 @@
 	"album_slideshow_places_global_off": "Как на странице «Слайдшоу» (не показывать)",
 	"album_slideshow_places_on": "Показывать",
 	"album_slideshow_places_off": "Не показывать",
+	"album_slideshow_level_horizon": "Автоматически выравнивать горизонт",
+	"album_slideshow_level_horizon_hint": "Фото, снятые с небольшим наклоном, поворачиваются ровно и чуть увеличиваются; никогда, если обрезалось бы лицо.",
 	"album_slideshow_wistful_hint": "Задумчивая музыка выбирается только здесь, сама — никогда.",
 	"album_slideshow_other_music": "Другая музыка",
 	"album_slideshow_none": "Роликов пока нет: для года нужно хотя бы 6 фото, а новые фото разбираются при следующих синхронизациях.",

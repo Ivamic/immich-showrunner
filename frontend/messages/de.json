@@ -240,6 +240,8 @@
 	"album_slideshow_places_global_off": "Wie auf der Seite Diashows (nicht angezeigt)",
 	"album_slideshow_places_on": "Anzeigen",
 	"album_slideshow_places_off": "Nicht anzeigen",
+	"album_slideshow_level_horizon": "Horizont automatisch ausrichten",
+	"album_slideshow_level_horizon_hint": "Leicht schief aufgenommene Fotos werden gerade gedreht und etwas vergrößert; nie, wenn dabei ein Gesicht abgeschnitten würde.",
 	"album_slideshow_wistful_hint": "Wehmütige Musik wird nur hier gewählt, nie von selbst.",
 	"album_slideshow_other_music": "Andere Musik",
 	"album_slideshow_none": "Noch keine Diashows: Ein Jahr braucht mindestens 6 Fotos, und neue Fotos werden bei den nächsten Synchronisierungen geprüft.",

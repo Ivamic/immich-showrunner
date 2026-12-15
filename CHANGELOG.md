@@ -14,6 +14,14 @@ between releases.
   with the version installed, the last check and Check now. Twice a day the server asks GitHub for
   the number of the latest release; GitHub sees the IP address of the server, and nothing else is
   sent. On by default; it can be turned off there, for the whole installation.
+- **Slideshows level the horizon of tilted photos**: a photo taken slightly tilted (0.7 to 10
+  degrees) is turned level and a little enlarged, and the camera moves over the levelled picture.
+  How a photo is turned is measured once, with GeoCalib (ECCV 2024; its network runs in OpenCV)
+  and the straight lines of the photo, and a photo is turned only when they agree, or GeoCalib is
+  sure and the lines do not say otherwise; never when a face that matters would be cut, or a
+  panorama. The model (111 MB, CC BY 4.0) is downloaded on first use; photos looked at before are
+  measured again on the next full syncs. On by default; each album can switch it off on its page
+  (Level the horizon automatically).
 
 ### Changed
 

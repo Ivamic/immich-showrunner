@@ -337,6 +337,8 @@ export interface AlbumSlideshow {
 	auto_mood: Mood | null;
 	/** The places under the title for this album; null: as the settings say. */
 	places: boolean | null;
+	/** Photos with a tilted horizon are turned level. */
+	level_horizon: boolean;
 	slideshows: Slideshow[];
 }
 
@@ -348,6 +350,7 @@ export const putAlbumSlideshow = (
 		enabled?: boolean | null;
 		mood?: Mood | null;
 		places?: boolean | null;
+		level_horizon?: boolean;
 		other_music?: boolean;
 	}
 ) => request<AlbumSlideshow>('PUT', `/shows/${show}/slideshow`, change);

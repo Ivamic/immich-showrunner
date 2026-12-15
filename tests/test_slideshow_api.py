@@ -198,6 +198,7 @@ def test_the_slideshows_of_an_album_their_state_and_a_look(
         "mood": None,
         "auto_mood": None,
         "places": None,
+        "level_horizon": True,
         "slideshows": [],
     }
     plan_of(empty_database, album)
@@ -329,6 +330,13 @@ def test_a_choice_for_an_album_asks_for_a_pass(client: TestClient, world: World)
     assert got["places"] is True
     got = client.put(f"/api/shows/{album}/slideshow", json={"places": None}).json()
     assert got["places"] is None
+    assert got["level_horizon"] is True, "on unless switched off"
+    got = client.put(f"/api/shows/{album}/slideshow", json={"level_horizon": False}).json()
+    assert got["level_horizon"] is False
+    got = client.put(f"/api/shows/{album}/slideshow", json={"mood": "calm"}).json()
+    assert got["level_horizon"] is False, "a field left out stays"
+    got = client.put(f"/api/shows/{album}/slideshow", json={"level_horizon": True}).json()
+    assert got["level_horizon"] is True
     assert client.put(f"/api/shows/{album}/slideshow", json={"mood": "sad"}).status_code == 422
 
 

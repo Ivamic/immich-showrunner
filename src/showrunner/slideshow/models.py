@@ -72,6 +72,22 @@ BEAT_THIS_MELS = ModelFile(
     license="MIT",
 )
 
+# The commit of the file on Hugging Face; a new export is published as a new commit.
+GEOCALIB_REVISION = "f35538f9f568ea3ed35fea6aa052f5b729f7ffd0"
+GEOCALIB = ModelFile(
+    name="geocalib-pinhole",
+    file="geocalib_net.onnx",
+    # The network of GeoCalib (cvg, ECCV 2024), weights of release v1.0 (pinhole), exported to
+    # ONNX with fixed NMF bases by tools/export_geocalib.py.
+    url=(
+        "https://huggingface.co/ivamic/geocalib-pinhole-onnx/resolve/"
+        f"{GEOCALIB_REVISION}/geocalib_net.onnx"
+    ),
+    size=116_376_948,
+    sha256="20c7af96783aa5422f2b10a04b0a4516ca3dc49b66f3547ec07642c8a8e86279",
+    license="CC-BY-4.0",
+)
+
 _failed_at: dict[str, float] = {}
 
 

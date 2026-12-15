@@ -38,6 +38,7 @@ from showrunner.artwork.select import likeness
 from showrunner.model.naming import WHOLE_ALBUM
 from showrunner.slideshow.content import is_junk, shares
 from showrunner.slideshow.embed import similarity
+from showrunner.slideshow.horizon import Horizon, angle, kept, level_box, level_point
 from showrunner.slideshow.photos import PhotoLook, distance
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, months
 
@@ -136,6 +137,8 @@ class PlanPhoto:
     city: str = ""
     country: str = ""
     """Where it was taken, as Immich found it from the coordinates (its reverse geocoding)."""
+    horizon: Horizon | None = None
+    """How it is turned, when it was measured (D-134)."""
 
     @property
     def aspect(self) -> float:
@@ -158,11 +161,18 @@ class Shot:
     scene: int = 0
     edit: str = ""
     """The edit of the photo in Immich, when it has one (`PlanPhoto.edit`)."""
+    level: float = 0.0
+    """Degrees to turn the photo clockwise by to level its horizon (D-134); the move is over
+    the levelled picture."""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         if not self.edit:
             del data["edit"]  # so that the lists of photos never edited stay as they were
+        if self.level:
+            data["level"] = round(self.level, 2)
+        else:
+            del data["level"]  # and those of photos not turned
         data["asset_id"] = str(self.asset_id) if self.asset_id else None
         data["start"] = round(self.start, 3)
         data["seconds"] = round(self.seconds, 3)
@@ -185,6 +195,7 @@ class Shot:
             move=(_rect(move[0]), _rect(move[1])) if move else None,
             scene=int(data.get("scene", 0)),
             edit=str(data.get("edit", "")),
+            level=float(data.get("level", 0.0)),
         )
 
 
@@ -331,10 +342,12 @@ def plan_album(
     whole: bool = False,
     language: str = DEFAULT_LANGUAGE,
     places: bool = False,
+    level: bool = False,
 ) -> list[Clip]:
     """The slideshows of an album: one per year (or several for a long year), oldest first;
     `whole` (an album that is one season): its years together, as the year WHOLE_ALBUM;
-    `places`: the title of each names where its photos were taken."""
+    `places`: the title of each names where its photos were taken; `level`: photos with a tilted
+    horizon are turned level (D-134)."""
     clips: list[Clip] = []
     by_year: dict[int, list[PlanPhoto]] = {}
     for photo in sorted(photos, key=lambda p: (p.taken, str(p.asset_id))):
@@ -377,7 +390,7 @@ def plan_album(
                     part=index if len(parts) > 1 else 0,
                     first=first,
                     last=last,
-                    shots=_shots(part, title, seed, credits),
+                    shots=_shots(part, title, seed, credits, level),
                     left_out=sum(1 for p in span if p.asset_id not in shown),
                     title=title,
                     credits=credits,
@@ -830,7 +843,9 @@ def _balanced(
     return sorted(cuts)[1:]
 
 
-def _shots(part: Timed, title: str, seed: int, credits: bool) -> tuple[Shot, ...]:
+def _shots(
+    part: Timed, title: str, seed: int, credits: bool, level: bool = False
+) -> tuple[Shot, ...]:
     shots: list[Shot] = [
         Shot("title", 0.0, TITLE_SECONDS, Transition.CUT, 0.0, scene=0),
     ]
@@ -844,7 +859,8 @@ def _shots(part: Timed, title: str, seed: int, credits: bool) -> tuple[Shot, ...
             else:
                 transition, overlap = Transition.DISSOLVE, _dissolve(previous, photo)
             start = end - overlap
-            layout, move = camera(photo, index, seed)
+            turn = level_of(photo) if level else 0.0
+            layout, move = camera(photo, index, seed, turn)
             shots.append(
                 Shot(
                     "photo",
@@ -857,6 +873,7 @@ def _shots(part: Timed, title: str, seed: int, credits: bool) -> tuple[Shot, ...
                     move=move,
                     scene=scene_number,
                     edit=photo.edit,
+                    level=turn,
                 )
             )
             end = start + seconds + overlap
@@ -888,12 +905,34 @@ def _dissolve(a: PlanPhoto, b: PlanPhoto) -> float:
 # --- the camera ------------------------------------------------------------------------------
 
 
-def camera(photo: PlanPhoto, index: int, seed: int = 0) -> tuple[Layout, tuple[Rect, Rect]]:
-    """How the camera moves over a photo: its layout, and where it looks at the start and the
-    end. The faces (or the region kept for them) stay in view at both ends."""
+def level_of(photo: PlanPhoto) -> float:
+    """Degrees to turn the photo by to level its horizon (D-134): 0 when it is not measured,
+    looks level enough, is a panorama, or would lose a face (or its point of interest) to the
+    edge."""
+    if photo.horizon is None or photo.aspect >= PANORAMA:
+        return 0.0
+    turn = angle(photo.horizon)
+    frame = photo.look.frame
+    if not turn or not kept(turn, photo.aspect, [f.box for f in frame.faces], frame.point):
+        return 0.0
+    return round(turn, 2)
+
+
+def camera(
+    photo: PlanPhoto, index: int, seed: int = 0, level: float = 0.0
+) -> tuple[Layout, tuple[Rect, Rect]]:
+    """How the camera moves over a photo (levelled by `level` degrees first): its layout, and
+    where it looks at the start and the end. The faces (or the region kept for them) stay in
+    view at both ends."""
     aspect = photo.aspect
     point = photo.look.frame.point
     region = photo.look.frame.region
+    if level:
+        point = level_point(point, level, aspect)
+        if region is not None:
+            x, y, w, h = level_box(region, level, aspect)
+            x0, y0 = max(0.0, x), max(0.0, y)
+            region = (x0, y0, min(1.0, x + w) - x0, min(1.0, y + h) - y0)
     zoom_in = (index + seed) % 2 == 0
     if aspect < STANDING:
         whole: Rect = (0.0, 0.0, 1.0, 1.0)
@@ -970,6 +1009,7 @@ __all__ = [
     "Shot",
     "Transition",
     "camera",
+    "level_of",
     "plan_album",
     "scenes",
     "series",

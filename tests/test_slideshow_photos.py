@@ -19,7 +19,8 @@ from showrunner.artwork.faces import FaceDetector
 from showrunner.config import parse_path_map
 from showrunner.immich.models import Asset
 from showrunner.model.show import Options
-from showrunner.slideshow.models import CLIP
+from showrunner.slideshow.horizon import Horizon
+from showrunner.slideshow.models import CLIP, GEOCALIB
 from showrunner.slideshow.photos import (
     PHOTO_LOOK_VERSION,
     PhotoError,
@@ -119,25 +120,36 @@ def test_a_look_finds_the_face_and_survives_the_database() -> None:
 # --- in the sync --------------------------------------------------------------------------
 
 
+TILTED = Horizon(roll=2.0, roll_uncertainty=0.8, lines=2.2, lines_sure=0.6)
+
+
 class FakeSlideshow(SlideshowContext):
     """Looks at the photos in this process (with the real code), not in the worker. With
-    `model`, the embedding is a made-up one: the last bytes of the photo."""
+    `model`, the embedding is a made-up one: the last bytes of the photo; with `horizon`, every
+    photo is measured as `TILTED`."""
 
-    def __init__(self, *, full: bool = True, budget: float = 60.0, model: bool = False) -> None:
+    def __init__(
+        self, *, full: bool = True, budget: float = 60.0, model: bool = False, horizon: bool = False
+    ) -> None:
         super().__init__(full=full, budget_seconds=budget, worker=None)  # type: ignore[arg-type]
         self.looked: list[UUID] = []
         self.has_model = model
+        self.has_horizon = horizon
         self._detector = FaceDetector()
 
     async def model(self) -> Path | None:
         return Path("/models/clip.onnx") if self.has_model else None
 
+    async def horizon_model(self) -> Path | None:
+        return Path("/models/geocalib.onnx") if self.has_horizon else None
+
     async def look(
-        self, asset_id: UUID, content: bytes, model: Path | None
-    ) -> tuple[PhotoLook, bytes | None]:
+        self, asset_id: UUID, content: bytes, model: Path | None, horizon_model: Path | None = None
+    ) -> tuple[PhotoLook, bytes | None, Horizon | None]:
         self.looked.append(asset_id)
         found = look_at_photo(str(asset_id), content, self._detector)
-        return found, (b"EMB" + content[-8:] if model is not None else None)
+        embedding = b"EMB" + content[-8:] if model is not None else None
+        return found, embedding, (TILTED if horizon_model is not None else None)
 
 
 def album_of_photos(immich: FakeImmich | None = None) -> tuple[FakeImmich, UUID]:
@@ -341,6 +353,37 @@ async def test_photos_get_their_embedding_once_the_model_is_there(
     immich.touch(album, "2026-03-01T00:00:00.000Z")
     await one_pass(immich, session, tmp_path, again)
     assert again.looked == []
+
+
+@pytest.mark.anyio
+async def test_photos_are_measured_for_their_horizon_once_the_model_is_there(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich, album = album_of_photos()
+    await one_pass(immich, session, tmp_path, FakeSlideshow(model=True))
+    rows = await Registry(session).photo_looks([asset_id(11)])
+    assert rows[asset_id(11)].horizon is None
+    assert rows[asset_id(11)].horizon_model is None
+    # The model of GeoCalib came: a full pass looks at the photos again, once.
+    for expected in ([asset_id(11), asset_id(12)], []):
+        full = FakeSlideshow(model=True, horizon=True)
+        immich.touch(album, f"2026-03-0{len(expected) + 1}T00:00:00.000Z")
+        async with immich.client() as client:
+            await sync_outputs(
+                immich=client,
+                registry=Registry(session),
+                outputs=[
+                    Output(JellyfinLayout(), Executor(tmp_path, [PurePosixPath("/mnt/immich")]))
+                ],
+                options=OPTIONS,
+                full=True,
+                slideshow=full,
+            )
+        assert sorted(full.looked) == expected
+    rows = await Registry(session).photo_looks([asset_id(11)])
+    assert Horizon.from_dict(rows[asset_id(11)].horizon) == TILTED
+    assert rows[asset_id(11)].horizon_model == GEOCALIB.id
+    assert rows[asset_id(11)].embedding_model == CLIP.id, "the embedding kept"
 
 
 @pytest.mark.anyio

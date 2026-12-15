@@ -240,6 +240,8 @@
 	"album_slideshow_places_global_off": "Come nella pagina Presentazioni (non mostrati)",
 	"album_slideshow_places_on": "Mostra",
 	"album_slideshow_places_off": "Non mostrare",
+	"album_slideshow_level_horizon": "Raddrizza l’orizzonte automaticamente",
+	"album_slideshow_level_horizon_hint": "Le foto scattate un po’ storte vengono raddrizzate e leggermente ingrandite; mai se un volto verrebbe tagliato.",
 	"album_slideshow_wistful_hint": "La musica malinconica si sceglie solo qui, mai da sola.",
 	"album_slideshow_other_music": "Altra musica",
 	"album_slideshow_none": "Ancora nessuna presentazione: un anno richiede almeno 6 foto, e le nuove foto vengono esaminate nelle prossime sincronizzazioni.",

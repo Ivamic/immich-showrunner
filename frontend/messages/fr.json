@@ -240,6 +240,8 @@
 	"album_slideshow_places_global_off": "Comme sur la page Diaporamas (non affichés)",
 	"album_slideshow_places_on": "Afficher",
 	"album_slideshow_places_off": "Ne pas afficher",
+	"album_slideshow_level_horizon": "Redresser l’horizon automatiquement",
+	"album_slideshow_level_horizon_hint": "Les photos prises légèrement de travers sont redressées et un peu agrandies ; jamais si un visage serait coupé.",
 	"album_slideshow_wistful_hint": "La musique mélancolique ne se choisit qu’ici, jamais d’elle-même.",
 	"album_slideshow_other_music": "Autre musique",
 	"album_slideshow_none": "Pas encore de diaporama : une année demande au moins 6 photos, et les nouvelles photos sont examinées lors des prochaines synchronisations.",

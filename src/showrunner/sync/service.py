@@ -345,6 +345,12 @@ async def sync_outputs(
                 "slideshows: %d photos have no embedding yet, the model is not there",
                 view.photos.without_embedding,
             )
+        if view.photos.without_horizon:
+            log.info(
+                "slideshows: %d photos are not measured for their horizon yet, the model is not "
+                "there",
+                view.photos.without_horizon,
+            )
         if view.photos.previews and slideshow.full:
             log.warning(
                 "slideshows: %d photos came as previews of Immich, not in full size; turn on "

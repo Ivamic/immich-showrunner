@@ -65,6 +65,7 @@
 		enabled?: boolean | null;
 		mood?: Mood | null;
 		places?: boolean | null;
+		level_horizon?: boolean;
 		other_music?: boolean;
 	}) {
 		busy = true;
@@ -182,6 +183,15 @@
 						<option value="true">{m.album_slideshow_places_on()}</option>
 						<option value="false">{m.album_slideshow_places_off()}</option>
 					</select>
+				</label>
+				<label class="st-check" title={m.album_slideshow_level_horizon_hint()}>
+					<input
+						type="checkbox"
+						checked={album.level_horizon}
+						disabled={busy}
+						onchange={(e) => change({ level_horizon: e.currentTarget.checked })}
+					/>
+					<span>{m.album_slideshow_level_horizon()}</span>
 				</label>
 				<button
 					type="button"
