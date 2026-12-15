@@ -27,9 +27,15 @@ between releases.
   above an empty wall or a document. The model (372 MB) is downloaded on first use; photos looked
   at before get it on the next full syncs. Slideshows do not use it yet: the choice of photos by
   it comes in the next steps.
+- **The files of one shot show once in a slideshow**: RAW and JPEG, edits, crops and stitched
+  panoramas of one photo (the same number of file, taken at the same time) are one photo, shown
+  by the panorama when there is one, else by the best of them.
 
 ### Changed
 
+- **Near copies are told by SigLIP 2** once photos have its vector: photos taken one after
+  another are one when very alike, or fairly alike and taken within five seconds; without the
+  vector, as before.
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media

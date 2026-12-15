@@ -6,6 +6,7 @@ import itertools
 import random
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import numpy as np
@@ -31,6 +32,9 @@ from showrunner.slideshow.plan import (
     camera,
     plan_album,
     scenes,
+    series,
+    shot_of,
+    versions,
 )
 
 START = datetime(2024, 7, 1, 9, 0)
@@ -192,6 +196,96 @@ def test_a_step_closer_within_a_minute_is_a_copy_later_it_is_not() -> None:
     assert [len(r) for r in series(within)] == [2]
     later = [photo(810, 0, embedding=base), photo(811, 1.5, embedding=closer)]
     assert [len(r) for r in series(later)] == [1, 1], "after a minute only a close copy"
+
+
+def siglip(seed: int) -> np.ndarray:
+    """A made-up SigLIP 2 vector, unlike the others."""
+    v = np.random.default_rng(seed).standard_normal(768).astype(np.float32)
+    return v / float(np.linalg.norm(v))
+
+
+def shot(n: int, at: timedelta, name: str, vec: np.ndarray, **kw: Any) -> PlanPhoto:
+    p = photo(n, at.total_seconds() / 60, **kw)
+    return replace(p, shot=shot_of(name), vector=vec)
+
+
+def test_the_number_of_a_file_is_its_shot() -> None:
+    assert shot_of("IMG_6738.JPG") == "IMG_6738"
+    assert shot_of("IMG_6738_01.jpg") == "IMG_6738"
+    assert shot_of("img_6738_stitch_2.jpg") == "IMG_6738"
+    assert shot_of("IMG_8441.CR2") == "IMG_8441"
+    assert shot_of("DSC01234.ARW") == "DSC01234"
+    assert shot_of("holiday.jpg") == ""
+
+
+def test_the_files_of_one_shot_are_one_photo() -> None:
+    raw = siglip(1)
+    files = [
+        shot(1, timedelta(0), "IMG_8174.CR2", raw, score=0.6),
+        shot(2, timedelta(0), "IMG_8174.JPG", alike(raw, 0.98, 2), score=0.8),
+        # a crop of it, far less alike: still the same shot (D-135)
+        shot(3, timedelta(0), "IMG_8174_0012.jpg", alike(raw, 0.78, 3), score=0.7),
+    ]
+    assert [len(v) for v in versions(files)] == [3]
+    others = day(10, 6, start_minutes=1)
+    (clip,) = plan_album(ALBUM, "Trip", files + others)
+    shown = [i for i in (asset_id(1), asset_id(2), asset_id(3)) if i in clip.photos]
+    assert shown == [asset_id(2)], "the best of the shot"
+
+
+def test_a_stitched_panorama_stands_for_its_shot() -> None:
+    frame = siglip(5)
+    files = [
+        shot(1, timedelta(0), "IMG_7888.JPG", frame, score=0.9),
+        shot(
+            2,
+            timedelta(0),
+            "IMG_7888_stitch.jpg",
+            alike(frame, 0.86, 6),
+            score=0.5,
+            size=(4848, 1080),
+        ),
+    ]
+    (one,) = versions(files)
+    assert max(one, key=lambda p: (p.wide >= 2.2, p.look.score)).asset_id == asset_id(2)
+    (clip,) = plan_album(ALBUM, "Trip", files + day(10, 6, start_minutes=1))
+    assert asset_id(2) in clip.photos and asset_id(1) not in clip.photos
+
+
+def test_files_with_one_number_are_not_one_shot_at_another_time_or_unlike() -> None:
+    v = siglip(7)
+    later = [
+        shot(1, timedelta(0), "IMG_0001.JPG", v),
+        shot(2, timedelta(hours=3), "IMG_0001.JPG", v),
+    ]
+    assert [len(x) for x in versions(later)] == [1, 1], "another camera, another day"
+    unlike = [
+        shot(3, timedelta(0), "IMG_0001.JPG", v),
+        shot(4, timedelta(0), "IMG_0001.JPG", siglip(8)),
+    ]
+    assert [len(x) for x in versions(unlike)] == [1, 1], "two cameras in the same second"
+    nameless = [shot(5, timedelta(0), "a.jpg", v), shot(6, timedelta(0), "b.jpg", v)]
+    assert [len(x) for x in versions(nameless)] == [1, 1]
+
+
+def test_with_vectors_neighbours_are_one_when_alike_or_quick_and_fairly_alike() -> None:
+    base = siglip(20)
+    alike_far = [
+        shot(1, timedelta(0), "A1.jpg", base),
+        shot(2, timedelta(seconds=40), "A2.jpg", alike(base, 0.95, 1)),
+    ]
+    assert [len(r) for r in series(alike_far)] == [2], "0.95: the same"
+    fairly = alike(base, 0.9, 2)
+    quick = [shot(3, timedelta(0), "B1.jpg", base), shot(4, timedelta(seconds=3), "B2.jpg", fairly)]
+    assert [len(r) for r in series(quick)] == [2], "0.90 three seconds later: the same"
+    slow = [shot(5, timedelta(0), "C1.jpg", base), shot(6, timedelta(seconds=20), "C2.jpg", fairly)]
+    assert [len(r) for r in series(slow)] == [1, 1], "0.90 twenty seconds later: two photos"
+    # Without a vector on one of them, the CLIP embeddings tell, as before.
+    mixed = [
+        replace(slow[0], embedding=vector(30)),
+        replace(slow[1], vector=None, embedding=vector(30)),
+    ]
+    assert [len(r) for r in series(mixed)] == [2]
 
 
 def unit(seed: int) -> np.ndarray:

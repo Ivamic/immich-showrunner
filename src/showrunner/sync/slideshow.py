@@ -34,7 +34,8 @@ from showrunner.slideshow.embed import unpack
 from showrunner.slideshow.horizon import Horizon
 from showrunner.slideshow.models import CLIP, GEOCALIB, SIGLIP2, ensure
 from showrunner.slideshow.photos import PhotoError, PhotoLook, look_version
-from showrunner.slideshow.plan import PlanPhoto
+from showrunner.slideshow.plan import PlanPhoto, shot_of
+from showrunner.slideshow.quality import unpack as unpack_vector
 from showrunner.store.models import PhotoLookRow
 from showrunner.store.registry import Registry
 
@@ -244,7 +245,8 @@ async def look_at_photos(
 
 def plan_inputs(photos: Sequence[Asset], rows: Mapping[UUID, PhotoLookRow]) -> list[PlanPhoto]:
     """The photos of an album as the cut list needs them: those looked at, by this version and
-    for their checksum, and readable. The embedding goes along when it is of the current model."""
+    for their checksum, and readable. The embedding, how it is turned and the vector go along
+    when they are of the current models."""
     version = look_version()
     result: list[PlanPhoto] = []
     for photo in photos:
@@ -260,6 +262,7 @@ def plan_inputs(photos: Sequence[Asset], rows: Mapping[UUID, PhotoLookRow]) -> l
             else None
         )
         horizon = Horizon.from_dict(row.horizon) if _measured(row) else None
+        vector = unpack_vector(row.vector) if _viewed(row) and row.vector is not None else None
         exif = photo.exif_info
         result.append(
             PlanPhoto(
@@ -273,6 +276,8 @@ def plan_inputs(photos: Sequence[Asset], rows: Mapping[UUID, PhotoLookRow]) -> l
                 city=(exif.city or "") if exif else "",
                 country=(exif.country or "") if exif else "",
                 horizon=horizon,
+                shot=shot_of(photo.original_file_name),
+                vector=vector,
             )
         )
     return result

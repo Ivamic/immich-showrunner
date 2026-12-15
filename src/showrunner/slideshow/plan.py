@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
@@ -63,6 +64,17 @@ SERIES_CLOSE_SIMILARITY = 0.85
 another pose of the same moment (a crop of 65-85 % of a photo stays at 0.85 or above, D-107)."""
 DIVERSE = 0.88
 """Photos of a scene this alike to one already chosen come only when nothing else is left."""
+SERIES_VECTOR_SIMILARITY = 0.94
+TWIN_GAP = timedelta(seconds=5)
+TWIN_VECTOR_SIMILARITY = 0.88
+"""With SigLIP 2 vectors (D-135): a photo this alike to the first of a series belongs to it (in
+the same window and gap as above); taken at most TWIN_GAP after the one before, a milder
+likeness is enough. Chosen on a person's answers about neighbours in time: 41 of 42 pairs at
+0.94 or more were "the same", half of those below."""
+VERSION_SIMILARITY = 0.7
+"""Photos of one shot (the same number of file, taken at the same time: RAW and JPEG, an edit, a
+crop, a stitched panorama) are one photo when at least this alike: two cameras that gave the same
+number in the same second are not one (D-135)."""
 SERIES_HASH_BITS = 10
 SERIES_LIKENESS = 0.9
 """Without embeddings: hashes this close and colours this alike make a series."""
@@ -139,10 +151,31 @@ class PlanPhoto:
     """Where it was taken, as Immich found it from the coordinates (its reverse geocoding)."""
     horizon: Horizon | None = None
     """How it is turned, when it was measured (D-134)."""
+    shot: str = ""
+    """The number of its file (IMG_6738 of IMG_6738_01.jpg, see `shot_of`): with the same time of
+    taking, the files of one shot."""
+    vector: np.ndarray | None = field(default=None, compare=False, repr=False)
+    """Its SigLIP 2 vector (`showrunner.slideshow.quality`), when it was looked at with it."""
 
     @property
     def aspect(self) -> float:
         return self.look.width / max(1, self.look.height)
+
+    @property
+    def wide(self) -> float:
+        """How long it is against its other side, standing or lying."""
+        return max(self.aspect, 1 / max(self.aspect, 1e-9))
+
+
+_SHOT = re.compile(r"^(\D*\d+)")
+
+
+def shot_of(file_name: str) -> str:
+    """The number of a file: its name up to the end of its first number, in capitals (IMG_6738 of
+    IMG_6738_01.jpg, of IMG_6738.CR2 and of img_6738_stitch.jpg); empty for a name without one."""
+    stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    found = _SHOT.match(stem)
+    return found.group(1).upper() if found else ""
 
 
 @dataclass(frozen=True)
@@ -660,11 +693,16 @@ def _keep(
             fate[p.asset_id] = "junk"
         else:
             kept.append(p)
+    # The files of one shot first, then runs of near copies; on the page both are near copies.
+    shots = versions(kept)
+    kept = [_version(shot) for shot in shots]
+    members = {one.asset_id: shot for one, shot in zip(kept, shots, strict=True)}
     runs = series(kept)
     kept = [max(run, key=_score) for run in runs]
     for run, kept_one in zip(runs, kept, strict=True):
-        for p in run:
-            if len(run) > 1:
+        every = [p for one in run for p in members[one.asset_id]]
+        for p in every:
+            if len(every) > 1:
                 group[p.asset_id] = kept_one.asset_id
             if p is not kept_one:
                 fate[p.asset_id] = "series"
@@ -675,6 +713,38 @@ def _keep(
                 fate[p.asset_id] = "poor"
         kept = good
     return kept
+
+
+def versions(photos: Sequence[PlanPhoto]) -> list[list[PlanPhoto]]:
+    """The photos grouped by shot, in the order of the first of each: the files with the same
+    number taken at the same time, alike enough (`VERSION_SIMILARITY`) to the first of them."""
+    result: list[list[PlanPhoto]] = []
+    open_shots: dict[tuple[str, datetime], list[list[PlanPhoto]]] = {}
+    for photo in photos:
+        if photo.shot:
+            for shot in open_shots.get((photo.shot, photo.taken), []):
+                if _one_shot(shot[0], photo):
+                    shot.append(photo)
+                    break
+            else:
+                result.append([photo])
+                open_shots.setdefault((photo.shot, photo.taken), []).append(result[-1])
+        else:
+            result.append([photo])
+    return result
+
+
+def _one_shot(a: PlanPhoto, b: PlanPhoto) -> bool:
+    if a.vector is not None and b.vector is not None:
+        return float(np.dot(a.vector, b.vector)) >= VERSION_SIMILARITY * _norms(a.vector, b.vector)
+    if a.embedding is not None and b.embedding is not None:
+        return similarity(a.embedding, b.embedding) >= VERSION_SIMILARITY
+    return True
+
+
+def _version(shot: Sequence[PlanPhoto]) -> PlanPhoto:
+    """The file a shot is shown by: a stitched panorama when there is one, else the best."""
+    return max(shot, key=lambda p: (p.wide >= PANORAMA, _score(p)))
 
 
 def series(photos: Sequence[PlanPhoto]) -> list[list[PlanPhoto]]:
@@ -689,7 +759,12 @@ def series(photos: Sequence[PlanPhoto]) -> list[list[PlanPhoto]]:
             if (
                 photo.taken - last.taken <= SERIES_GAP
                 and photo.taken - first.taken <= SERIES_WINDOW
-                and _near_copies(first, photo, close=photo.taken - first.taken <= SERIES_CLOSE)
+                and _near_copies(
+                    first,
+                    photo,
+                    close=photo.taken - first.taken <= SERIES_CLOSE,
+                    quick=photo.taken - last.taken <= TWIN_GAP,
+                )
             ):
                 run.append(photo)
                 continue
@@ -697,7 +772,10 @@ def series(photos: Sequence[PlanPhoto]) -> list[list[PlanPhoto]]:
     return result
 
 
-def _near_copies(a: PlanPhoto, b: PlanPhoto, close: bool = False) -> bool:
+def _near_copies(a: PlanPhoto, b: PlanPhoto, close: bool = False, quick: bool = False) -> bool:
+    if a.vector is not None and b.vector is not None:
+        limit = TWIN_VECTOR_SIMILARITY if quick else SERIES_VECTOR_SIMILARITY
+        return float(np.dot(a.vector, b.vector)) >= limit * _norms(a.vector, b.vector)
     if a.embedding is not None and b.embedding is not None:
         limit = SERIES_CLOSE_SIMILARITY if close else SERIES_SIMILARITY
         return similarity(a.embedding, b.embedding) >= limit
@@ -705,6 +783,10 @@ def _near_copies(a: PlanPhoto, b: PlanPhoto, close: bool = False) -> bool:
         distance(a.look.phash, b.look.phash) <= SERIES_HASH_BITS
         and likeness(a.look.frame, b.look.frame) >= SERIES_LIKENESS
     )
+
+
+def _norms(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.linalg.norm(a) * np.linalg.norm(b)) or 1.0
 
 
 def _score(photo: PlanPhoto) -> float:
@@ -1013,4 +1095,6 @@ __all__ = [
     "plan_album",
     "scenes",
     "series",
+    "shot_of",
+    "versions",
 ]

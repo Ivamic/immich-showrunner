@@ -161,9 +161,9 @@ class FakeSlideshow(SlideshowContext):
         found = look_at_photo(str(asset_id), content, self._detector)
         return Looked(
             found,
-            embedding=b"EMB" + content[-8:] if models.clip is not None else None,
+            embedding=b"EMB!" + content[-8:] if models.clip is not None else None,
             horizon=TILTED if models.geocalib is not None else None,
-            vector=b"VEC" + content[-8:] if models.siglip is not None else None,
+            vector=b"VEC!" + content[-8:] if models.siglip is not None else None,
         )
 
 
@@ -431,6 +431,9 @@ async def test_a_model_that_comes_later_is_the_only_one_run(
     assert row.vector_model == SIGLIP2.id
     assert (row.embedding, row.embedding_model) == (before.embedding, CLIP.id), "kept"
     assert Horizon.from_dict(row.horizon) == TILTED and row.horizon_model == GEOCALIB.id, "kept"
+    album_assets = [Asset.model_validate(p) for p in immich.photos[album]]
+    (vectored, *_) = plan_inputs(album_assets, await Registry(session).photo_looks([asset_id(11)]))
+    assert vectored.vector is not None, "the vector goes into the plan"
 
 
 @pytest.mark.anyio
@@ -473,3 +476,5 @@ async def test_the_photos_looked_at_are_what_the_cut_list_starts_from(
     assert first.taken == datetime(2023, 7, 1, 10, 0)
     assert (first.latitude, first.longitude) == (43.7, 7.26)
     assert first.embedding is None
+    assert first.shot == "IMG_11", "the number of its file, for the files of one shot"
+    assert first.vector is None
