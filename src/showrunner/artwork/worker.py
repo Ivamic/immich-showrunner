@@ -124,26 +124,41 @@ def _geocalib(model: str) -> Any:
     return GeoCalib(Path(model))
 
 
+@cache
+def _viewer(model: str) -> Any:
+    from showrunner.slideshow.quality import Viewer
+
+    return Viewer(Path(model))
+
+
 def photo_look_task(
-    asset_id: str, content: bytes, model: str | None, horizon_model: str | None = None
-) -> tuple[dict[str, Any], bytes | None, dict[str, Any] | None]:
-    """The look of a photo for slideshows, as kept in the database, its embedding when the CLIP
-    model is given, and how it is turned when the model of GeoCalib is. Raises PhotoError."""
+    asset_id: str,
+    content: bytes,
+    clip: str | None = None,
+    geocalib: str | None = None,
+    siglip: str | None = None,
+) -> dict[str, Any]:
+    """The look of a photo for slideshows, as kept in the database (`look`), and what each model
+    given tells of it: its CLIP embedding (`embedding`), how it is turned (`horizon`, GeoCalib)
+    and its SigLIP 2 vector (`vector`). Raises PhotoError."""
     import numpy as np
 
-    from showrunner.slideshow.embed import pack
+    from showrunner.slideshow import embed, quality
     from showrunner.slideshow.horizon import measure
     from showrunner.slideshow.photos import look_at_picture, open_photo
 
     picture, given_side = open_photo(content)
     look = look_at_picture(asset_id, picture, given_side, _detector())
-    embedding = pack(_embedder(model).embed(picture)) if model is not None else None
-    horizon = (
-        measure(np.asarray(picture), _geocalib(horizon_model)).to_dict()
-        if horizon_model is not None
-        else None
-    )
-    return look.to_dict(), embedding, horizon
+    return {
+        "look": look.to_dict(),
+        "embedding": embed.pack(_embedder(clip).embed(picture)) if clip is not None else None,
+        "horizon": (
+            measure(np.asarray(picture), _geocalib(geocalib)).to_dict()
+            if geocalib is not None
+            else None
+        ),
+        "vector": quality.pack(_viewer(siglip).vector(picture)) if siglip is not None else None,
+    }
 
 
 def render_task(

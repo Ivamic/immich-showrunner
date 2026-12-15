@@ -88,6 +88,21 @@ GEOCALIB = ModelFile(
     license="CC-BY-4.0",
 )
 
+SIGLIP2 = ModelFile(
+    name="siglip2-base",
+    file="vision_model.onnx",
+    # The image half of SigLIP 2 base (Google, patch 16, 224 pixels), exported to ONNX by
+    # onnx-community; float32, as the smaller variants either do not run in OpenCV or change
+    # the vectors (D-129).
+    url=(
+        "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/"
+        "dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model.onnx"
+    ),
+    size=371_807_752,
+    sha256="c0573e3f4140c3a7c4e9cc5912bd6b26a033b46a6a8e8af26cbea262b163bcad",
+    license="Apache-2.0",
+)
+
 _failed_at: dict[str, float] = {}
 
 

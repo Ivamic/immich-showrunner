@@ -9,10 +9,11 @@ that the next quick pass comes back to it.
 Photos are looked at in full size when the key may download them; otherwise, and for HEIC or RAW
 when Immich makes no full-size pictures, the preview of Immich is what there is.
 
-The embedding of a photo needs the CLIP model, and how it is turned (to level its horizon,
-D-134) the model of GeoCalib, each downloaded on the first photo that needs it. Without one (no
-data folder, no network) a photo is looked at all the same and gets what is missing on a later
-full pass, once the model is there."""
+The embedding of a photo needs the CLIP model, how it is turned (to level its horizon, D-134)
+the model of GeoCalib, and its SigLIP 2 vector (what it is worth, D-129) that model, each
+downloaded on the first photo that needs it. Without one (no data folder, no network) a photo is
+looked at all the same and gets what is missing on a later full pass, once the model is there:
+then only the missing model is run, what the others told is kept."""
 
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ from showrunner.immich.models import Album, Asset
 from showrunner.slideshow.content import is_junk
 from showrunner.slideshow.embed import unpack
 from showrunner.slideshow.horizon import Horizon
-from showrunner.slideshow.models import CLIP, GEOCALIB, ensure
+from showrunner.slideshow.models import CLIP, GEOCALIB, SIGLIP2, ensure
 from showrunner.slideshow.photos import PhotoError, PhotoLook, look_version
 from showrunner.slideshow.plan import PlanPhoto
 from showrunner.store.models import PhotoLookRow
@@ -41,6 +42,29 @@ log = logging.getLogger(__name__)
 
 PREVIEW_SHARE = 0.9
 """A picture with a long side below this share of the photo's is a preview, not the photo."""
+
+
+@dataclass(frozen=True)
+class LookModels:
+    """The models a photo is looked at with; one left out is not run."""
+
+    clip: Path | None = None
+    geocalib: Path | None = None
+    siglip: Path | None = None
+
+    @property
+    def empty(self) -> bool:
+        return self.clip is None and self.geocalib is None and self.siglip is None
+
+
+@dataclass(frozen=True)
+class Looked:
+    """What looking at a photo told: its look, and what each model given told of it."""
+
+    look: PhotoLook
+    embedding: bytes | None = None
+    horizon: Horizon | None = None
+    vector: bytes | None = None
 
 
 @dataclass
@@ -63,22 +87,28 @@ class SlideshowContext:
         """The model of GeoCalib, downloaded when it is missing; None when it can not be had."""
         return await ensure(GEOCALIB, self.data_dir)
 
-    async def look(
-        self, asset_id: UUID, content: bytes, model: Path | None, horizon_model: Path | None = None
-    ) -> tuple[PhotoLook, bytes | None, Horizon | None]:
-        """The look of a photo, its embedding (with the CLIP model) and how it is turned (with
-        the model of GeoCalib). Raises PhotoError."""
-        data, embedding, horizon = await self.worker.run(
+    async def vector_model(self) -> Path | None:
+        """The model of SigLIP 2, downloaded when it is missing; None when it can not be had."""
+        return await ensure(SIGLIP2, self.data_dir)
+
+    async def look(self, asset_id: UUID, content: bytes, models: LookModels) -> Looked:
+        """The look of a photo and what each of `models` tells of it. Raises PhotoError."""
+
+        def path(model: Path | None) -> str | None:
+            return str(model) if model is not None else None
+
+        data = await self.worker.run(
             photo_look_task,
             str(asset_id),
             content,
-            str(model) if model is not None else None,
-            str(horizon_model) if horizon_model is not None else None,
+            path(models.clip),
+            path(models.geocalib),
+            path(models.siglip),
         )
-        found = PhotoLook.from_dict(data)
+        found = PhotoLook.from_dict(data["look"])
         if found is None:  # pragma: no cover - the worker runs the same code
             raise PhotoError("the worker made a look of another version")
-        return found, embedding, Horizon.from_dict(horizon)
+        return Looked(found, data["embedding"], Horizon.from_dict(data["horizon"]), data["vector"])
 
 
 @dataclass
@@ -87,10 +117,11 @@ class PhotoReport:
     unreadable: int = 0
     # Photos that came smaller than they are: previews instead of the photos.
     previews: int = 0
-    # Photos looked at without an embedding, or without how they are turned: the model is not
-    # there.
+    # Photos looked at without an embedding, without how they are turned, or without their
+    # SigLIP 2 vector: the model is not there.
     without_embedding: int = 0
     without_horizon: int = 0
+    without_vector: int = 0
     # Albums with photos still to look at, and how many.
     waiting: dict[UUID, int] = field(default_factory=dict)
     # The photos of each album read, as Immich gave them.
@@ -122,8 +153,8 @@ async def look_at_photos(
     registry: Registry,
     context: SlideshowContext,
 ) -> PhotoReport:
-    """Look at the photos of `albums` that have no look of this version for their checksum, or no
-    embedding (or measure of how they are turned) of the current model while it is there. Raises
+    """Look at the photos of `albums` that have no look of this version for their checksum, or lack
+    what a model tells (embedding, how they are turned, vector) while the model is there. Raises
     ImmichError when an album can not be listed (the pass stops, as for videos)."""
     report = PhotoReport()
     photos = report.photos
@@ -132,8 +163,9 @@ async def look_at_photos(
     ids = {photo.id for every in photos.values() for photo in every}
     rows = await registry.photo_looks(ids)
     version = look_version()
-    model = _Model(context.model)
-    horizon_model = _Model(context.horizon_model)
+    clip = _Model(context.model)
+    geocalib = _Model(context.horizon_model)
+    siglip = _Model(context.vector_model)
     started = context.clock()
     done: set[UUID] = set()
     stopped = False
@@ -143,23 +175,24 @@ async def look_at_photos(
             checksum = photo_key(photo)
             if photo.id in done:
                 continue
-            fresh = _fresh(row, checksum, version)
-            if fresh and (row is None or row.failed or (_embedded(row) and _measured(row))):
-                continue
-            if fresh and not await _can_complete(row, model, horizon_model):
-                continue  # only what a missing model gives is missing
+            had = row if row is not None and _fresh(row, checksum, version) else None
+            fresh = had is not None
+            if had is not None:
+                if had.failed:
+                    continue
+                models = await _missing(had, clip, geocalib, siglip)
+                if models.empty:
+                    continue  # nothing is missing, or only what a model not there tells
             if stopped or context.clock() - started >= context.budget_seconds:
                 stopped = True
                 if not fresh:
                     report.waiting[album.id] = report.waiting.get(album.id, 0) + 1
                 continue
-            path = await model.get()
-            horizon_path = await horizon_model.get()
+            if had is None:
+                models = LookModels(await clip.get(), await geocalib.get(), await siglip.get())
             try:
                 content, _ = await immich.photo(photo.id, full=context.full, edited=photo.is_edited)
-                found, embedding, horizon = await context.look(
-                    photo.id, content, path, horizon_path
-                )
+                looked: Looked | None = await context.look(photo.id, content, models)
             except ImmichError as exc:
                 if _transient(exc):
                     # Not the photo's fault: it is tried again on the next pass.
@@ -169,30 +202,39 @@ async def look_at_photos(
                         report.waiting[album.id] = report.waiting.get(album.id, 0) + 1
                     continue
                 log.warning("photo %s could not be read for slideshows: %s", photo.id, exc)
-                found, embedding, horizon = None, None, None
+                looked = None
             except PhotoError as exc:
                 log.warning("photo %s could not be read for slideshows: %s", photo.id, exc)
-                found, embedding, horizon = None, None, None
-            if found is None:
+                looked = None
+            if looked is None:
                 report.unreadable += 1
                 await registry.save_photo_look(photo.id, checksum, version, {}, failed=True)
             else:
                 report.looked += 1
-                if _is_preview(found, photo):
+                if _is_preview(looked.look, photo):
                     report.previews += 1
-                if embedding is None:
-                    report.without_embedding += 1
-                if horizon is None:
-                    report.without_horizon += 1
+                # What was asked now, and what the photo had already.
+                embedding = looked.embedding or (
+                    had.embedding if had is not None and _embedded(had) else None
+                )
+                horizon = looked.horizon or (
+                    Horizon.from_dict(had.horizon) if had is not None and _measured(had) else None
+                )
+                vector = looked.vector or (had.vector if had is not None and _viewed(had) else None)
+                report.without_embedding += embedding is None
+                report.without_horizon += horizon is None
+                report.without_vector += vector is None
                 await registry.save_photo_look(
                     photo.id,
                     checksum,
                     version,
-                    found.to_dict(),
+                    looked.look.to_dict(),
                     embedding=embedding,
                     embedding_model=CLIP.id if embedding is not None else None,
                     horizon=horizon.to_dict() if horizon is not None else None,
                     horizon_model=GEOCALIB.id if horizon is not None else None,
+                    vector=vector,
+                    vector_model=SIGLIP2.id if vector is not None else None,
                 )
             done.add(photo.id)
             # Each look is kept at once: the work of a long pass is not lost if it stops.
@@ -257,21 +299,24 @@ def photo_key(photo: Asset) -> str:
 
 
 def _embedded(row: PhotoLookRow) -> bool:
-    return row.embedding_model == CLIP.id
+    return row.embedding is not None and row.embedding_model == CLIP.id
 
 
 def _measured(row: PhotoLookRow) -> bool:
     return row.horizon_model == GEOCALIB.id and Horizon.from_dict(row.horizon) is not None
 
 
-async def _can_complete(row: PhotoLookRow | None, clip: _Model, geocalib: _Model) -> bool:
-    """Whether a photo looked at, but without its embedding or its measure, can get what it
-    lacks now: a model for it is there."""
-    if row is None:
-        return True
-    if not _embedded(row) and await clip.get() is not None:
-        return True
-    return not _measured(row) and await geocalib.get() is not None
+def _viewed(row: PhotoLookRow) -> bool:
+    return row.vector is not None and row.vector_model == SIGLIP2.id
+
+
+async def _missing(row: PhotoLookRow, clip: _Model, geocalib: _Model, siglip: _Model) -> LookModels:
+    """The models a photo looked at lacks what of, among those there now."""
+    return LookModels(
+        clip=None if _embedded(row) else await clip.get(),
+        geocalib=None if _measured(row) else await geocalib.get(),
+        siglip=None if _viewed(row) else await siglip.get(),
+    )
 
 
 def _fresh(row: PhotoLookRow | None, checksum: str, version: int) -> bool:
@@ -290,4 +335,12 @@ def _is_preview(look: PhotoLook, photo: Asset) -> bool:
     return side > 0 and look.given_side < side * PREVIEW_SHARE
 
 
-__all__ = ["PhotoReport", "SlideshowContext", "artwork_frames", "look_at_photos", "plan_inputs"]
+__all__ = [
+    "LookModels",
+    "Looked",
+    "PhotoReport",
+    "SlideshowContext",
+    "artwork_frames",
+    "look_at_photos",
+    "plan_inputs",
+]

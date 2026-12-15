@@ -241,6 +241,8 @@ class Registry:
         embedding_model: str | None = None,
         horizon: dict[str, Any] | None = None,
         horizon_model: str | None = None,
+        vector: bytes | None = None,
+        vector_model: str | None = None,
     ) -> None:
         values = {
             "asset_id": asset_id,
@@ -252,6 +254,8 @@ class Registry:
             "embedding_model": embedding_model,
             "horizon": horizon,
             "horizon_model": horizon_model,
+            "vector": vector,
+            "vector_model": vector_model,
             "analysed_at": func.now(),
         }
         statement = insert(PhotoLookRow).values(**values)

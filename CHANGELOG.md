@@ -22,6 +22,11 @@ between releases.
   panorama. The model (111 MB, CC BY 4.0) is downloaded on first use; photos looked at before are
   measured again on the next full syncs. On by default; each album can switch it off on its page
   (Level the horizon automatically).
+- **Photos are looked at with SigLIP 2** (Google, Apache-2.0; it runs in OpenCV), for what each
+  photo shows and how much it is worth showing among the photos of its album: a happy moment
+  above an empty wall or a document. The model (372 MB) is downloaded on first use; photos looked
+  at before get it on the next full syncs. Slideshows do not use it yet: the choice of photos by
+  it comes in the next steps.
 
 ### Changed
 

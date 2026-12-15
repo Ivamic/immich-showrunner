@@ -20,7 +20,7 @@ from showrunner.config import parse_path_map
 from showrunner.immich.models import Asset
 from showrunner.model.show import Options
 from showrunner.slideshow.horizon import Horizon
-from showrunner.slideshow.models import CLIP, GEOCALIB
+from showrunner.slideshow.models import CLIP, GEOCALIB, SIGLIP2
 from showrunner.slideshow.photos import (
     PHOTO_LOOK_VERSION,
     PhotoError,
@@ -34,7 +34,7 @@ from showrunner.slideshow.photos import (
 from showrunner.store.registry import Registry
 from showrunner.sync.executor import Executor
 from showrunner.sync.service import Output, sync_outputs
-from showrunner.sync.slideshow import SlideshowContext, plan_inputs
+from showrunner.sync.slideshow import Looked, LookModels, SlideshowContext, plan_inputs
 from showrunner.targets.jellyfin.layout import JellyfinLayout
 
 DATA = Path(__file__).parent / "data"
@@ -126,15 +126,24 @@ TILTED = Horizon(roll=2.0, roll_uncertainty=0.8, lines=2.2, lines_sure=0.6)
 class FakeSlideshow(SlideshowContext):
     """Looks at the photos in this process (with the real code), not in the worker. With
     `model`, the embedding is a made-up one: the last bytes of the photo; with `horizon`, every
-    photo is measured as `TILTED`."""
+    photo is measured as `TILTED`; with `vector`, the vector is made up as the embedding is. The
+    models each photo was looked at with are in `asked`."""
 
     def __init__(
-        self, *, full: bool = True, budget: float = 60.0, model: bool = False, horizon: bool = False
+        self,
+        *,
+        full: bool = True,
+        budget: float = 60.0,
+        model: bool = False,
+        horizon: bool = False,
+        vector: bool = False,
     ) -> None:
         super().__init__(full=full, budget_seconds=budget, worker=None)  # type: ignore[arg-type]
         self.looked: list[UUID] = []
+        self.asked: list[LookModels] = []
         self.has_model = model
         self.has_horizon = horizon
+        self.has_vector = vector
         self._detector = FaceDetector()
 
     async def model(self) -> Path | None:
@@ -143,13 +152,19 @@ class FakeSlideshow(SlideshowContext):
     async def horizon_model(self) -> Path | None:
         return Path("/models/geocalib.onnx") if self.has_horizon else None
 
-    async def look(
-        self, asset_id: UUID, content: bytes, model: Path | None, horizon_model: Path | None = None
-    ) -> tuple[PhotoLook, bytes | None, Horizon | None]:
+    async def vector_model(self) -> Path | None:
+        return Path("/models/siglip2.onnx") if self.has_vector else None
+
+    async def look(self, asset_id: UUID, content: bytes, models: LookModels) -> Looked:
         self.looked.append(asset_id)
+        self.asked.append(models)
         found = look_at_photo(str(asset_id), content, self._detector)
-        embedding = b"EMB" + content[-8:] if model is not None else None
-        return found, embedding, (TILTED if horizon_model is not None else None)
+        return Looked(
+            found,
+            embedding=b"EMB" + content[-8:] if models.clip is not None else None,
+            horizon=TILTED if models.geocalib is not None else None,
+            vector=b"VEC" + content[-8:] if models.siglip is not None else None,
+        )
 
 
 def album_of_photos(immich: FakeImmich | None = None) -> tuple[FakeImmich, UUID]:
@@ -384,6 +399,51 @@ async def test_photos_are_measured_for_their_horizon_once_the_model_is_there(
     assert Horizon.from_dict(rows[asset_id(11)].horizon) == TILTED
     assert rows[asset_id(11)].horizon_model == GEOCALIB.id
     assert rows[asset_id(11)].embedding_model == CLIP.id, "the embedding kept"
+
+
+@pytest.mark.anyio
+async def test_a_model_that_comes_later_is_the_only_one_run(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich, album = album_of_photos()
+    await one_pass(immich, session, tmp_path, FakeSlideshow(model=True, horizon=True))
+    before = (await Registry(session).photo_looks([asset_id(11)]))[asset_id(11)]
+    assert before.vector is None and before.vector_model is None
+    # SigLIP 2 came: a full pass looks at the photos again, with it alone, and only once.
+    for expected in ([asset_id(11), asset_id(12)], []):
+        full = FakeSlideshow(model=True, horizon=True, vector=True)
+        immich.touch(album, f"2026-04-0{len(expected) + 1}T00:00:00.000Z")
+        async with immich.client() as client:
+            await sync_outputs(
+                immich=client,
+                registry=Registry(session),
+                outputs=[
+                    Output(JellyfinLayout(), Executor(tmp_path, [PurePosixPath("/mnt/immich")]))
+                ],
+                options=OPTIONS,
+                full=True,
+                slideshow=full,
+            )
+        assert sorted(full.looked) == expected
+        assert all(m == LookModels(siglip=Path("/models/siglip2.onnx")) for m in full.asked)
+    row = (await Registry(session).photo_looks([asset_id(11)]))[asset_id(11)]
+    assert row.vector is not None and row.vector.startswith(b"VEC")
+    assert row.vector_model == SIGLIP2.id
+    assert (row.embedding, row.embedding_model) == (before.embedding, CLIP.id), "kept"
+    assert Horizon.from_dict(row.horizon) == TILTED and row.horizon_model == GEOCALIB.id, "kept"
+
+
+@pytest.mark.anyio
+async def test_a_new_photo_is_looked_at_with_every_model_there(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich, _ = album_of_photos()
+    slideshow = FakeSlideshow(model=True, horizon=False, vector=True)
+    report = await one_pass(immich, session, tmp_path, slideshow)
+    assert report.ok
+    assert slideshow.asked[0] == LookModels(
+        clip=Path("/models/clip.onnx"), siglip=Path("/models/siglip2.onnx")
+    )
 
 
 @pytest.mark.anyio

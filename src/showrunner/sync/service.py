@@ -351,6 +351,11 @@ async def sync_outputs(
                 "there",
                 view.photos.without_horizon,
             )
+        if view.photos.without_vector:
+            log.info(
+                "slideshows: %d photos have no SigLIP 2 vector yet, the model is not there",
+                view.photos.without_vector,
+            )
         if view.photos.previews and slideshow.full:
             log.warning(
                 "slideshows: %d photos came as previews of Immich, not in full size; turn on "

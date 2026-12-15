@@ -180,6 +180,10 @@ class PhotoLookRow(Base):
     # it was measured with; empty while the model is not there, as for the embedding.
     horizon: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
     horizon_model: Mapped[str | None] = mapped_column(Text, default=None)
+    # The SigLIP 2 vector of the photo (float16; `showrunner.slideshow.quality`) and the model it
+    # was made with; empty while the model is not there, as for the embedding.
+    vector: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
+    vector_model: Mapped[str | None] = mapped_column(Text, default=None)
     analysed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

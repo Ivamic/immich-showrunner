@@ -104,6 +104,17 @@ OpenCLIP ViT-B/32 trained on LAION-2B
 licensed under the MIT License. `src/showrunner/slideshow/prompts.json` holds embeddings of a few
 English phrases made once with the text half of the same model (see `tools/clip_prompts.py`).
 
+## SigLIP 2 image model for slideshows
+
+Not part of the image: downloaded on first use from a fixed revision of
+[`onnx-community/siglip2-base-patch16-224-ONNX`](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
+(an ONNX export, licensed under the Apache License 2.0) into the data volume of the app, and
+checked by SHA-256. The model is SigLIP 2 base by Google
+([`google/siglip2-base-patch16-224`](https://huggingface.co/google/siglip2-base-patch16-224)),
+licensed under the Apache License 2.0; only its image half is used.
+`src/showrunner/slideshow/quality_prompts.json` holds vectors of a few English phrases made once
+with the text half of the same export (see `tools/siglip_prompts.py`).
+
 ## Beat This! model for slideshows
 
 Not part of the image: downloaded on first use from a fixed revision of
