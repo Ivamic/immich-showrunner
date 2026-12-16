@@ -5,15 +5,18 @@ the same list, and the version of a list (a hash of it) says when a slideshow is
 
 The rules (see D-091, D-097, D-106, D-107, D-108):
 
-- a season (a year, or the whole album when it is one season) is watched at one sitting: at most
-  twenty minutes, in slideshows of 3 to 5 minutes, cut between days where it can be and else at
-  the longest pauses and moves of a day;
+- a season (a year, or the whole album when it is one season) is a slideshow for each 150 photos
+  left after near copies and junk (D-131), each a stretch of its time with about as many photos,
+  cut between days where it can be and else at the longest pauses and moves of a day;
+- a slideshow is one piece of music (D-126): its photos as many as the piece holds, at about four
+  seconds each, so that the last photo and the credits end with the piece; a stretch with fewer
+  photos takes a shorter piece, or the shortest, ended early at a phrase (D-130);
 - the order is the time of taking; a scene ends with the day, after a pause of more than two
   hours or a move of more than about 20 km;
 - screenshots, documents and receipts are left out; a series of near copies becomes its best
-  photo; when more photos are left than twenty minutes hold, each day gives a share by the square
-  root of its photos (a day of a few gives them all), shared among its scenes by their size, the
-  photos of a scene unlike each other;
+  photo; when more photos are left than the piece holds, each day gives a share by the square
+  root of its photos (a day of a few gives them all), chosen by their worth and their places
+  (D-136);
 - about four seconds a photo, longer for groups and panoramas, shorter in a busy scene;
 - the camera moves slowly towards the faces (or what draws the eye), zooming in and out in turn;
   a standing photo is shown whole over a blurred copy of itself, a panorama is travelled along;
@@ -44,12 +47,13 @@ from showrunner.slideshow.photos import PhotoLook, distance
 from showrunner.slideshow.quality import score as worth_of
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, months
 
-PLAN_VERSION = 6
+PLAN_VERSION = 7
 """Raised when the rules change, so that every slideshow is made again (2: a series is measured
 against its first photo, not the one before; 3: a share for each day, parts of whole days; 4: a
 milder likeness within a minute, never junk with a face, photos of a scene unlike each other;
 5: twenty minutes a season, shared among its days; a busy day may be cut at its pauses; 6: the
-date on a line of its own under the title, a part named by its months)."""
+date on a line of its own under the title, a part named by its months; 7: a slideshow for each
+150 photos, one piece of music each, its photos as many as the piece holds)."""
 ASPECT = 16 / 9
 
 SCENE_GAP = timedelta(hours=2)
@@ -92,14 +96,16 @@ FACE_WORTH = 0.3
 SERIES_HASH_BITS = 10
 SERIES_LIKENESS = 0.9
 """Without embeddings: hashes this close and colours this alike make a series."""
-SEASON_SECONDS = 1200.0
-"""A season is watched at one sitting: twenty minutes at most (D-108). With fewer photos left,
-all are shown."""
-CUT_IN_DAY = 120.0**2
-CUT_IN_SCENE = 180.0**2
-"""What a cut costs, in the squared seconds parts are balanced by: between days nothing; within a
-day as much as a part two minutes off its share, within a scene three: a day is cut only when
-whole days would make parts much too unequal or too long."""
+CLIP_PHOTOS = 150
+"""A slideshow for each this many photos of a season left after near copies and junk (D-131):
+the rest of them are not shown."""
+NO_MUSIC_SECONDS = 240.0
+"""How long a slideshow is without music."""
+CUT_IN_DAY = 30.0**2
+CUT_IN_SCENE = 45.0**2
+"""What a cut costs, in the squared photos parts are balanced by: between days nothing; within a
+day as much as a part 30 photos off its share, within a scene 45: a day is cut only when whole
+days would make parts much too unequal."""
 MOVE_MINUTES_PER_KM = 30.0
 """Where to cut a scene: its longest pause, a kilometre moved counting as half an hour."""
 POOR = 0.2
@@ -111,8 +117,9 @@ MIN_SECONDS, MAX_SECONDS = 3.0, 5.0
 BUSY_SCENE = 8
 TITLE_SECONDS = 3.5
 CREDITS_SECONDS = 4.0
-CLIP_MAX_SECONDS = 300.0
-CLIP_TARGET_SECONDS = 240.0
+FILL = (0.8, 1.25)
+"""The photos of a slideshow are made longer or shorter, all alike, to fill their piece of music
+when this much does it; else the piece ends early, at a phrase."""
 
 ZOOM = 1.12
 MIN_ZOOM = 1.04
@@ -299,6 +306,9 @@ class Clip:
     """Why photos were left out (`_report`): for the page only, not in the cut list."""
     trace: list[dict[str, Any]] = field(default_factory=list, compare=False, repr=False)
     """What became of each photo of its time (`_trace`): for the page only, not in the cut list."""
+    piece: str = field(default="", compare=False, repr=False)
+    """The id of the piece of music it was planned for (`Piece`); empty without music. The music
+    itself is in `music` once it is set to it."""
 
     @property
     def seconds(self) -> float:
@@ -372,6 +382,21 @@ class Clip:
         return f"show-{hashlib.sha256(data).hexdigest()[:32]}"
 
 
+@dataclass(frozen=True)
+class Piece:
+    """A piece of music a slideshow may be planned for: its id and how long it sounds."""
+
+    id: str
+    seconds: float
+
+
+def holds(seconds: float, credits: bool) -> int:
+    """How many photos a piece of `seconds` holds, at PHOTO_SECONDS each, after the title and
+    the credits."""
+    room = seconds - TITLE_SECONDS - (CREDITS_SECONDS if credits else 0.0)
+    return max(1, int(room // PHOTO_SECONDS))
+
+
 def _rect(values: Sequence[float]) -> Rect:
     return (float(values[0]), float(values[1]), float(values[2]), float(values[3]))
 
@@ -390,12 +415,15 @@ def plan_album(
     language: str = DEFAULT_LANGUAGE,
     places: bool = False,
     level: bool = False,
+    pieces: Sequence[Piece] = (),
 ) -> list[Clip]:
     """The slideshows of an album: one per year (or several for a long year), oldest first;
     `whole` (an album that is one season): its years together, as the year WHOLE_ALBUM;
     `places`: the title of each names where its photos were taken; `level`: photos with a tilted
-    horizon are turned level (D-134)."""
+    horizon are turned level (D-134); `pieces`: the music in the order the album uses it, each
+    slideshow planned for the next that suits it (`_piece`); none, NO_MUSIC_SECONDS each."""
     clips: list[Clip] = []
+    turn = 0
     by_year: dict[int, list[PlanPhoto]] = {}
     for photo in sorted(photos, key=lambda p: (p.taken, str(p.asset_id))):
         by_year.setdefault(WHOLE_ALBUM if whole else photo.taken.year, []).append(photo)
@@ -409,21 +437,28 @@ def plan_album(
             cut += day_scenes
             kept = [_keep(scene, fates, groups) for scene in day_scenes]
             kept_days.append([scene for scene in kept if scene])
-        shares = _shares([sum(len(s) for s in d) for d in kept_days])
-        worth = _worth([p for d in kept_days for scene in d for p in scene])
-        chosen_days = [
-            _choose(d, share, fates, worth) if worth is not None else _pick(d, share, fates)
-            for d, share in zip(kept_days, shares, strict=True)
-        ]
-        chosen_days = [d for d in chosen_days if d]
-        count = sum(len(scene) for d in chosen_days for scene in d)
+        kept_days = [d for d in kept_days if d]
+        count = sum(len(scene) for d in kept_days for scene in d)
         if count < MIN_PHOTOS:
             continue
-        timed = [
-            [[(p, _seconds(p, len(scene), seed)) for p in scene] for scene in d]
-            for d in chosen_days
-        ]
-        parts = _split(timed)
+        worth = _worth([p for d in kept_days for scene in d for p in scene])
+        parts: list[Timed] = []
+        planned: list[str] = []
+        for stretch in _stretches(kept_days, math.ceil(count / CLIP_PHOTOS)):
+            sizes = [sum(len(s) for s in d) for d in stretch]
+            piece, turn = _piece(pieces, turn, sum(sizes), credits)
+            shares = _shares(sizes, holds(piece.seconds, credits))
+            chosen_days = [
+                _choose(d, share, fates, worth) if worth is not None else _pick(d, share, fates)
+                for d, share in zip(stretch, shares, strict=True)
+            ]
+            timed = [
+                [(p, _seconds(p, len(scene), seed)) for p in scene]
+                for d in chosen_days
+                for scene in d
+            ]
+            parts.append(_fill(timed, piece.seconds, credits))
+            planned.append(piece.id)
         starts = [min(p.taken for scene in part for p, _ in scene) for part in parts]
         for index, part in enumerate(parts, start=1):
             shown = {p.asset_id for scene in part for p, _ in scene}
@@ -449,9 +484,38 @@ def plan_album(
                     places=places_of([p for scene in part for p, _ in scene]) if places else (),
                     report=_report(span, shown, fates, sum(1 for s in cut if s[0] in span)),
                     trace=_trace(span, shown, fates, groups, cut),
+                    piece=planned[index - 1],
                 )
             )
     return clips
+
+
+def _piece(pieces: Sequence[Piece], turn: int, photos: int, credits: bool) -> tuple[Piece, int]:
+    """The piece for a slideshow of at most `photos` photos, from piece `turn` on, and where the
+    next slideshow goes on from: the next piece when the photos fill it; else the longest the
+    photos fill; else the shortest, which ends early (D-130). Without music, NO_MUSIC_SECONDS."""
+    if not pieces:
+        return Piece("", NO_MUSIC_SECONDS), turn
+    order = [(turn + i) % len(pieces) for i in range(len(pieces))]
+    filled = [i for i in order if holds(pieces[i].seconds, credits) <= photos]
+    if filled and filled[0] == order[0]:
+        chosen = order[0]
+    elif filled:
+        chosen = max(filled, key=lambda i: (pieces[i].seconds, -order.index(i)))
+    else:
+        chosen = min(order, key=lambda i: (pieces[i].seconds, order.index(i)))
+    return pieces[chosen], (chosen + 1) % len(pieces)
+
+
+def _fill(scenes: Timed, seconds: float, credits: bool) -> Timed:
+    """The photos made longer or shorter, all alike, so that the title, they and the credits
+    last `seconds`: when FILL allows it."""
+    room = seconds - TITLE_SECONDS - (CREDITS_SECONDS if credits else 0.0)
+    total = sum(s for scene in scenes for _, s in scene)
+    scale = room / total if total else 1.0
+    if not FILL[0] <= scale <= FILL[1]:
+        return scenes
+    return [[(p, s * scale) for p, s in scene] for scene in scenes]
 
 
 def _report(
@@ -615,11 +679,10 @@ def _days(photos: Sequence[PlanPhoto]) -> list[list[PlanPhoto]]:
     return list(result.values())
 
 
-def _shares(sizes: Sequence[int]) -> list[int]:
+def _shares(sizes: Sequence[int], budget: int) -> list[int]:
     """How many photos each day gives, of the `sizes` left after near copies and junk: all of
-    them when SEASON_SECONDS hold them; else each day min(n, k x sqrt(n)), k such that the season
-    is full (a day of a few gives them all, a busy day more but not in proportion)."""
-    budget = int(SEASON_SECONDS / PHOTO_SECONDS)
+    them when `budget` holds them; else each day min(n, k x sqrt(n)), k such that the budget is
+    full (a day of a few gives them all, a busy day more but not in proportion)."""
     if sum(sizes) <= budget:
         return list(sizes)
     low, high = 0.0, max(math.sqrt(n) for n in sizes)
@@ -923,65 +986,61 @@ Timed = list[list[tuple[PlanPhoto, float]]]
 """Scenes of photos with their seconds."""
 
 
-def _split(days: Sequence[Timed]) -> list[Timed]:
-    """The days of a season (each its scenes) in parts about equal and each at most
-    CLIP_MAX_SECONDS: cut between days where it can be, else between the scenes of a day, else
-    at the longest pause or move of a scene (D-108)."""
-    extra = TITLE_SECONDS + CREDITS_SECONDS
-    total = sum(s for d in days for scene in d for _, s in scene)
-    if total + extra <= CLIP_MAX_SECONDS:
-        return [[scene for d in days for scene in d]]
-    fits = CLIP_MAX_SECONDS - extra
+Day = list[list[PlanPhoto]]
+"""The scenes of a day."""
+
+
+def _stretches(days: Sequence[Day], count: int) -> list[list[Day]]:
+    """The days of a season (each its scenes) in `count` stretches of time with about as many
+    photos: cut between days where it can be, else between the scenes of a day, else at the
+    longest pause or move of a scene (D-108)."""
+    if count <= 1:
+        return [list(days)]
     # Pieces to cut between: scenes, a long scene in pieces; each with what a cut before it costs.
-    pieces: list[tuple[int, list[tuple[PlanPhoto, float]], float]] = []
-    scene_id = 0
-    for d in days:
+    pieces: list[tuple[int, int, list[PlanPhoto], float]] = []
+    total = sum(len(scene) for d in days for scene in d)
+    for day_of, d in enumerate(days):
         for position, scene in enumerate(d):
-            for index, chunk in enumerate(_pieces(scene, CLIP_TARGET_SECONDS / 2)):
+            for index, chunk in enumerate(_pieces(scene, max(1, total // count // 2))):
                 cost = 0.0 if position == 0 and index == 0 else CUT_IN_DAY
                 if index:
                     cost = CUT_IN_SCENE
-                pieces.append((scene_id, chunk, cost))
-            scene_id += 1
-    lengths = [sum(s for _, s in chunk) for _, chunk, _ in pieces]
-    costs = [cost for _, _, cost in pieces]
-    cuts: list[int] | None = None
-    count = max(2, math.ceil(total / CLIP_TARGET_SECONDS))
-    while cuts is None and count <= len(pieces):
-        cuts = _balanced(lengths, count, fits, costs)
-        count += 1
-    if cuts is None:
-        cuts = list(range(1, len(pieces)))
-    bounds = [0, *cuts, len(pieces)]
-    parts: list[Timed] = []
+                pieces.append((day_of, position, chunk, cost))
+    count = min(count, len(pieces))
+    cuts = _balanced(
+        [len(chunk) for _, _, chunk, _ in pieces],
+        count,
+        math.inf,
+        [cost for _, _, _, cost in pieces],
+    )
+    bounds = [0, *(cuts or []), len(pieces)]
+    stretches: list[list[Day]] = []
     for a, b in pairwise(bounds):
-        part: Timed = []
-        last = -1
-        for scene_of, chunk, _ in pieces[a:b]:
-            # Pieces of one scene in one part are one scene again: no fade between them.
-            if scene_of == last:
-                part[-1] = part[-1] + chunk
+        stretch: list[Day] = []
+        last: tuple[int, int] | None = None
+        for day_of, scene_of, chunk, _ in pieces[a:b]:
+            # Pieces of one scene in one stretch are one scene again, of one day one day.
+            if last == (day_of, scene_of):
+                stretch[-1][-1] = stretch[-1][-1] + chunk
+            elif last is not None and last[0] == day_of:
+                stretch[-1].append(list(chunk))
             else:
-                part.append(list(chunk))
-            last = scene_of
-        parts.append(part)
-    return parts
+                stretch.append([list(chunk)])
+            last = (day_of, scene_of)
+        stretches.append(stretch)
+    return stretches
 
 
-def _pieces(
-    scene: list[tuple[PlanPhoto, float]], longest: float
-) -> list[list[tuple[PlanPhoto, float]]]:
-    """A scene longer than a part can hold, in pieces of at most `longest` seconds, cut at its
-    longest pauses and moves; a shorter scene whole."""
-    if sum(s for _, s in scene) <= CLIP_MAX_SECONDS - TITLE_SECONDS - CREDITS_SECONDS:
-        return [scene]
+def _pieces(scene: list[PlanPhoto], longest: int) -> list[list[PlanPhoto]]:
+    """A scene of more than `longest` photos in pieces of at most that many, cut at its longest
+    pauses and moves; a smaller scene whole."""
 
-    def cut(piece: list[tuple[PlanPhoto, float]]) -> list[list[tuple[PlanPhoto, float]]]:
-        if len(piece) < 2 or sum(s for _, s in piece) <= longest:
+    def cut(piece: list[PlanPhoto]) -> list[list[PlanPhoto]]:
+        if len(piece) <= longest:
             return [piece]
 
         def weight(i: int) -> float:
-            before, after = piece[i - 1][0], piece[i][0]
+            before, after = piece[i - 1], piece[i]
             minutes = (after.taken - before.taken).total_seconds() / 60
             moved = _km(before, after) or 0.0
             # Away from the ends, so that no piece is a photo or two.
@@ -1194,10 +1253,12 @@ __all__ = [
     "AudioPart",
     "Clip",
     "Layout",
+    "Piece",
     "PlanPhoto",
     "Shot",
     "Transition",
     "camera",
+    "holds",
     "level_of",
     "places",
     "plan_album",

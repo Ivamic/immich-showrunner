@@ -272,20 +272,21 @@ nothing up. The descriptions of people reach Jellyfin only.
 
 On unless you switch them off on the Slideshows page (before 0.4.1 they were off until switched
 on; a choice saved on the page stays). The photos of every album become videos with music, one for each year: "Photos 2024" among the specials (Season 0) of its show, placed after
-the episodes of that year in Jellyfin and Kodi. A year needs at least six photos. A year is meant
-to be watched at one sitting: at most twenty minutes, in parts of three to five minutes, cut
-between days where they can be and else at the longest pauses and moves of a busy day (a
-wedding, a match). An album
+the episodes of that year in Jellyfin and Kodi. A year needs at least six photos. A year gets a
+slideshow for each 150 photos left after near copies and junk, each a stretch of its time and one
+piece of music, cut between days where they can be and else at the longest pauses and moves of a
+busy day (a wedding, a match). An album
 set to one season on its page gets slideshows of all its years together ("Photos 2019–2024"),
 placed after that season. An album of photos only becomes a show of slideshows only.
 
 - **What goes in**: the photos in the order they were taken, cut into scenes by pauses and by moves
   of the camera. Near copies become their best photo; screenshots, documents and receipts are left
-  out (never a photo with a face). All the photos left are shown while twenty minutes hold them (about
-  300); beyond that each day gives a share by the square root of its photos (a day of a few gives
-  them all, a busy day more but not in proportion), spread over its whole time, the photos chosen
-  unlike each other. The parts of a year go on with the next
-  piece of music. The camera moves slowly towards the faces; a standing photo is shown whole over a blurred
+  out (never a photo with a face). A slideshow holds as many photos as its piece of music, at about four
+  seconds each, and ends with the piece; a stretch with fewer photos takes a shorter piece, or the
+  piece ends early at a phrase. Each day gives a share by the square root of its photos (a day of
+  a few gives them all, a busy day more but not in proportion); within a day the photos are chosen
+  by what they are worth and, once looked at with SigLIP 2, one or two of a place (a beach, a
+  street) and the rest elsewhere. The parts of a year go on with the next piece of music. The camera moves slowly towards the faces; a standing photo is shown whole over a blurred
   copy of itself. The title and the credits are drawn in the style of the album.
 - **The title**: the name of the album, and under it, smaller, the date on a line of its own, so
   that it is never mistaken for a date in the name: the year ("2024"), the months of a part
@@ -297,7 +298,7 @@ placed after that season. An album of photos only becomes a show of slideshows o
 - **What became of the photos**: the page of the
   album says why photos were left out, in all and day by day; "How it was chosen" shows every
   photo of a slideshow, scene by scene: those shown, each group of near copies beside the photo it
-  gave way to, those that did not fit in the twenty minutes of the season, and apart the
+  gave way to, those not chosen for the music, and apart the
   screenshots and documents.
 - **Music**: a set of 35 free pieces (CC BY and public domain, listed in
   [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)) and your own, added on the page. The music of

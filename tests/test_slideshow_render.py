@@ -146,7 +146,7 @@ def test_a_slideshow_gets_its_music(album: tuple[Clip, dict[str, Path]], tmp_pat
     clip, files = album
     song = write(tmp_path / "song.wav", piece(seconds=60, bpm=120))
     track = Track("song", analyse(song), "Song - Someone - CC0", "calm")
-    scored = fit_to_music(clip, [track])
+    scored = fit_to_music(clip, track)
     out = tmp_path / "show.mp4"
     render_clip(scored, files, STYLE, out, OPTIONS, {"song": song})
     with av.open(str(out)) as file:

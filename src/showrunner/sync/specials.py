@@ -45,6 +45,7 @@ from showrunner.slideshow.library import (
 from showrunner.slideshow.models import BEAT_THIS, BEAT_THIS_MELS, ensure
 from showrunner.slideshow.music import MusicAnalysis, MusicError
 from showrunner.slideshow.plan import Clip, plan_album, years
+from showrunner.slideshow.plan import Piece as Planned
 from showrunner.slideshow.render import RenderError, RenderOptions
 from showrunner.slideshow.score import Track, choose_tracks, fit_to_music
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, music_line
@@ -259,6 +260,7 @@ async def plan_specials(
                 else context.places
             ),
             level=choice.level_horizon if choice is not None else True,
+            pieces=[Planned(t.id, t.analysis.end - t.analysis.start) for t in pieces],
         )
         clips = music_in_turn(clips, pieces)
         specials = specials_of(show, clips, style)
@@ -308,19 +310,11 @@ def keep_plan(data_dir: Path, album_id: UUID, specials: Sequence[Special]) -> No
 
 
 def music_in_turn(clips: Sequence[Clip], pieces: Sequence[Track]) -> list[Clip]:
-    """The clips of an album (oldest first) set to the music, each going on with the piece after
-    the last one the clip before used: the parts of a year, and the years, do not all begin with
-    the same music. A piece comes again only when all of the mood have been heard."""
-    result = []
-    start = 0
-    for clip in clips:
-        turn = [*pieces[start:], *pieces[:start]]
-        fitted = fit_to_music(clip, turn)
-        result.append(fitted)
-        if fitted.music and pieces:
-            last = max(i for i, t in enumerate(turn) if any(m.track == t.id for m in fitted.music))
-            start = (start + last + 1) % len(pieces)
-    return result
+    """The clips of an album set each to the piece it was planned for (`plan_album` takes the
+    pieces in turn: the parts of a year, and the years, do not all begin with the same music; a
+    piece comes again only when all of the mood have been heard)."""
+    by_id = {t.id: t for t in pieces}
+    return [fit_to_music(clip, by_id.get(clip.piece)) for clip in clips]
 
 
 def summary(special: Special, not_looked: int = 0) -> dict[str, object]:

@@ -42,6 +42,13 @@ between releases.
   beach, a street, a church) already chosen and for its likeness to those chosen. A day by the sea
   gives one or two photos of the beach, the rest from other places; a party keeps its order of
   time. Without the vector, photos are chosen as before.
+- **One slideshow, one piece of music**: a year gets a slideshow for each 150 photos left after
+  near copies and junk, each a stretch of its time, and each slideshow is one piece with as many
+  photos as it holds (about four seconds a photo); the photos are made a little longer or shorter
+  so that the credits end with the piece. A stretch with fewer photos takes a shorter piece of
+  its mood, or ends the piece early at a phrase. There is no more crossing over from one piece to
+  the next, and no more twenty minutes a season: a long year has more slideshows, a photo not
+  chosen for the music is not shown. Every slideshow is made again.
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media

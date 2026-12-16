@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Putting a slideshow to music: the photos change on the first beats of bars, the same number of
 bars for every photo of a scene, a new scene better still where the music begins a new part, and
-the slideshow ends where a phrase ends, with the music fading out under the credits.
+the slideshow ends with the piece, or where a phrase ends, the music fading out under the credits.
 
 The cut list made without music gives each photo the time it should have. Here each scene takes
 the whole number of bars nearest the mean time of its photos (CUT_MIN to CUT_MAX seconds a photo),
@@ -16,9 +16,11 @@ beats the model is sure of: a photo stays from one of them to another (CUT_MIN t
 seconds); where they are further apart, as few photos as fill the time between them share it
 evenly, changing with a long soft dissolve (FREE_TRANSITION), so that no change sounds out of
 time. Where the music has no beats left, the photos keep the times of the cut list; where it has no
-first beats of bars left, a change goes to the beat nearest its time, as before. A slideshow
-longer than its piece goes on with the next piece, the two crossing over at a first beat of a bar.
-Every piece is brought to the same loudness (-16 LUFS), never above a true peak of -1 dBTP."""
+first beats of bars left, a change goes to the beat nearest its time, as before. A slideshow is
+one piece (D-126): planned for as many photos as the piece holds, its photos are made a little
+longer or shorter, all alike, until the credits end with the piece; a slideshow too short for its
+piece ends at a phrase, the music fading out. Every piece is brought to the same loudness
+(-16 LUFS), never above a true peak of -1 dBTP."""
 
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ import numpy as np
 from showrunner.slideshow.music import MusicAnalysis
 from showrunner.slideshow.plan import (
     DISSOLVE_MIN,
+    FILL,
     MAX_SECONDS,
     MIN_SECONDS,
     TITLE_SECONDS,
@@ -47,7 +50,9 @@ PEAK_LIMIT = -1.0
 MAX_GAIN = 12.0
 FADE_IN = 1.0
 FADE_OUT = 3.0
-CROSSFADE = 4.0
+ENDING_FADE = 1.0
+"""A piece that ends by itself under the credits fades out only over its last second."""
+FILL_TRIES = 4
 CREDITS_MIN, CREDITS_MAX = 3.0, 8.0
 """How long the credits may last, so that the music ends at the end of a phrase."""
 CUT_MIN, CUT_MAX = 2.5, 6.0
@@ -80,8 +85,6 @@ HEARD_WITHIN = 0.05
 """A beat the model is sure of this near a beat of the DBN confirms it."""
 STRETCH_MIN = 8.0
 """A stretch with or without a steady beat shorter than this is taken as the music around it."""
-LENGTH_MARGIN = 1.5
-"""Music is laid for this much more than the cut list: whole bars may make it longer."""
 
 LONE, BEAT, DOWNBEAT, SECTION = -1, 0, 1, 2
 """LONE: a beat the model is sure of in music without a steady beat."""
@@ -121,28 +124,78 @@ def choose_tracks(tracks: Sequence[Track], mood: str, key: str) -> list[Track]:
     return sorted(fitting, key=rank)
 
 
-def fit_to_music(clip: Clip, tracks: Sequence[Track]) -> Clip:
-    """The clip retimed to the beats of `tracks` (used in turn as long as needed), with its music
-    and its credits. Without tracks, the clip as it is."""
-    if not tracks:
+def fit_to_music(clip: Clip, track: Track | None) -> Clip:
+    """The clip retimed to the beats of `track`, with its music and its credits: ending with the
+    piece when its photos fill it (made a little longer or shorter, all alike, within FILL), else
+    at the end of a phrase, the music fading out. Without a track, the clip as it is."""
+    if track is None:
         return clip
     shots = list(clip.shots)
     photos = [i for i, s in enumerate(shots) if s.kind == "photo"]
     if not photos:
         return clip
-    needed = clip.seconds * LENGTH_MARGIN + CREDITS_MAX + FADE_OUT
-    parts, marks = _lay_music(tracks, needed)
+    a = track.analysis
+    part = AudioPart(
+        track=track.id,
+        source_start=a.start,
+        at=0.0,
+        seconds=a.end - a.start,
+        fade_in=FADE_IN,
+        fade_out=FADE_OUT,
+        gain_db=_gain(a),
+    )
+    marks = _marks(a)
+    finish = a.end - a.start  # where the piece ends, in slideshow time
+    low, high = (CREDITS_MIN, CREDITS_MAX) if clip.credits else (1.0, 4.0)
+    wanted = (low + high) / 2
+
+    # Made longer or shorter until the last photo gives way where the piece can end after it.
+    scale = 1.0
+    cuts = _cuts(shots, photos, marks, scale)
+    for _ in range(FILL_TRIES):
+        if low <= finish - cuts[-1] <= high:
+            break
+        span = cuts[-1] - cuts[0]
+        new = scale * (finish - wanted - cuts[0]) / span if span > 0 else 0.0
+        if not FILL[0] <= new <= FILL[1]:
+            break
+        scale = new
+        cuts = _cuts(shots, photos, marks, scale)
+    if low <= finish - cuts[-1] <= high:
+        end, part = finish, replace(part, fade_out=ENDING_FADE)
+    else:
+        end = _ending(marks, cuts[-1], clip.credits)
+    beats = np.array([m.at for m in marks])
+    retimed = _retime(shots, photos, cuts, end, beats)
+    music = _trim([part], end)
+    credits = (track.credit,) if music else ()
+    return replace(clip, shots=tuple(retimed), music=tuple(music), music_credits=credits)
+
+
+def _marks(a: MusicAnalysis) -> list[_Mark]:
+    """The beats of a piece to follow, in slideshow time (the piece begins with it)."""
+    sections = set(a.sections)
+    marks = []
+    for beat, strength in _heard(a):
+        if strength == DOWNBEAT and beat in sections:
+            strength = SECTION
+        marks.append(_Mark(beat - a.start, strength))
+    return marks
+
+
+def _cuts(
+    shots: Sequence[Shot], photos: Sequence[int], marks: Sequence[_Mark], scale: float
+) -> list[float]:
+    """Where each change happens, with the times of the photos made `scale` times as long: into
+    the first photo, after each photo (into the next one or into the credits)."""
     bars = [m for m in marks if m.strength >= DOWNBEAT]
     steady = [m for m in marks if m.strength >= BEAT]
     lone = [m for m in marks if m.strength == LONE]
-
-    # Where each change happens: into the first photo, after each photo (into the next one or
-    # into the credits).
     first = [m for m in bars if TITLE_SECONDS - 1 <= m.at <= TITLE_SECONDS + 2]
     cuts = [_snap(first or marks, TITLE_SECONDS, TITLE_SECONDS - 1, TITLE_SECONDS + 2, scene=True)]
     for _, group in itertools.groupby(photos, key=lambda i: shots[i].scene):
         scene = list(group)
-        times = [shots[i].seconds - shots[i].transition_seconds for i in scene]
+        times = [(shots[i].seconds - shots[i].transition_seconds) * scale for i in scene]
         grid, step, length = _step(bars, steady, cuts[-1], sum(times) / len(times))
         for position, own in enumerate(times):
             last = position == len(times) - 1
@@ -151,55 +204,7 @@ def fit_to_music(clip: Clip, tracks: Sequence[Track]) -> Clip:
             if cut is None:
                 cut = _off_grid(steady, lone, cuts[-1], own, last)
             cuts.append(cut)
-
-    end = _ending(marks, cuts[-1], clip.credits)
-    beats = np.array([m.at for m in marks])
-    retimed = _retime(shots, photos, cuts, end, beats)
-    music = _trim(parts, end)
-    credits = tuple(dict.fromkeys(t.credit for t in tracks if any(p.track == t.id for p in music)))
-    return replace(clip, shots=tuple(retimed), music=tuple(music), music_credits=credits)
-
-
-def _lay_music(tracks: Sequence[Track], needed: float) -> tuple[list[AudioPart], list[_Mark]]:
-    """The pieces one after another, crossing over, until `needed` seconds are covered, and the
-    beats of the whole in slideshow time."""
-    parts: list[AudioPart] = []
-    marks: list[_Mark] = []
-    at = 0.0
-    index = 0
-    while True:
-        track = tracks[index % len(tracks)]
-        a = track.analysis
-        length = a.end - a.start
-        offset = at - a.start  # slideshow time of a moment of the piece
-        enough = at + length >= needed
-        stop = a.end if enough or len(parts) >= 20 else _crossover(a)
-        fade_in = FADE_IN if not parts else CROSSFADE
-        parts.append(
-            AudioPart(
-                track=track.id,
-                source_start=a.start,
-                at=at,
-                seconds=stop - a.start + (0.0 if enough else CROSSFADE / 2),
-                fade_in=fade_in,
-                fade_out=FADE_OUT if enough else CROSSFADE,
-                gain_db=_gain(a),
-            )
-        )
-        sections = set(a.sections)
-        first = parts[-1].at + (CROSSFADE / 2 if len(parts) > 1 else 0.0)
-        for beat, strength in _heard(a):
-            when = beat + offset
-            if when < first or beat > stop:
-                continue
-            if strength == DOWNBEAT:
-                strength = SECTION if beat in sections else DOWNBEAT
-            marks.append(_Mark(when, strength))
-        if enough or len(parts) >= 20:
-            return parts, marks
-        # The next piece starts so that its sound begins in the middle of the crossover.
-        at = stop + offset - CROSSFADE / 2
-        index += 1
+    return cuts
 
 
 def _heard(a: MusicAnalysis) -> list[tuple[float, int]]:
@@ -245,16 +250,6 @@ def _smooth(beats: np.ndarray, steady: np.ndarray) -> np.ndarray:
             if end - beats[a] < STRETCH_MIN:
                 steady[a:b] = not kind
     return steady
-
-
-def _crossover(a: MusicAnalysis) -> float:
-    """Where a piece gives way to the next: the start of its last part, or a first beat of a
-    bar near its end."""
-    late = [s for s in a.sections if s >= a.start + 0.6 * (a.end - a.start)]
-    if late:
-        return late[-1]
-    near_end = [d for d in a.downbeats if d <= a.end - 2.0]
-    return near_end[-1] if near_end else a.end - CROSSFADE
 
 
 def _gain(a: MusicAnalysis) -> float:
@@ -487,7 +482,7 @@ def _trim(parts: list[AudioPart], end: float) -> list[AudioPart]:
     for part in parts:
         if part.at >= end:
             break
-        if part.at + part.seconds >= end:
+        if part.at + part.seconds > end + 1e-6:
             part = replace(part, seconds=end - part.at, fade_out=FADE_OUT)
         kept.append(part)
     return kept

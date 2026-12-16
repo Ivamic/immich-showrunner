@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The cut list of a slideshow: scenes, near copies and junk left out, a year in parts of at most
-five minutes, a timeline without gaps, and a camera that keeps the faces in view."""
+the length of its music, a timeline without gaps, and a camera that keeps the faces in view."""
 
 import itertools
 import random
@@ -21,15 +21,14 @@ from showrunner.slideshow.content import prompts, shares
 from showrunner.slideshow.photos import PhotoLook
 from showrunner.slideshow.plan import (
     ASPECT,
-    CLIP_MAX_SECONDS,
-    CREDITS_SECONDS,
-    SEASON_SECONDS,
-    TITLE_SECONDS,
+    NO_MUSIC_SECONDS,
     Clip,
     Layout,
+    Piece,
     PlanPhoto,
     Transition,
     camera,
+    holds,
     places,
     plan_album,
     scenes,
@@ -321,14 +320,14 @@ def test_photos_alike_on_average_are_one_place() -> None:
 def test_a_busy_day_takes_one_or_two_of_a_beach_and_the_rest_elsewhere() -> None:
     sea = siglip(9999)
     others = [
-        replace(photo(i, i * 0.5), vector=siglip(i)) for i in range(1, 601)
+        replace(photo(i, i * 0.5), vector=siglip(i)) for i in range(1, 121)
     ]  # a day of many places
     beach = [
         replace(photo(1000 + i, 400 + i * 3, score=0.9), vector=alike(sea, 0.95, 1000 + i))
-        for i in range(30)
+        for i in range(20)
     ]  # better as pictures than the rest, all of one beach
     clips = plan_album(ALBUM, "Trip", others + beach)
-    assert shown_in(clips, others) + shown_in(clips, beach) == 300
+    assert shown_in(clips, others) + shown_in(clips, beach) == holds(NO_MUSIC_SECONDS, True)
     assert 1 <= shown_in(clips, beach) <= 2
     plain = [replace(p, vector=None) for p in others + beach]
     assert shown_in(plan_album(ALBUM, "Trip", plain), beach) > 2, "without vectors, as before"
@@ -352,7 +351,7 @@ def test_a_year_with_too_few_photos_gets_no_slideshow() -> None:
     assert plan_album(ALBUM, "Trip", day(1, 5)) == []
 
 
-def test_all_the_photos_left_are_shown_when_twenty_minutes_hold_them() -> None:
+def test_all_the_photos_left_are_shown_when_the_slideshow_holds_them() -> None:
     photos = [photo(i, i * 5, score=0.3 + i / 100) for i in range(1, 21)]
     (clip,) = plan_album(ALBUM, "Trip", photos)
     assert clip.photos == [asset_id(i) for i in range(1, 21)], "all, in the order of taking"
@@ -363,36 +362,39 @@ def shown_in(clips: list[Clip], photos: list[PlanPhoto]) -> int:
     return sum(1 for p in photos if p.asset_id in ids)
 
 
-def test_a_full_season_shares_twenty_minutes_a_busy_day_more_but_not_all() -> None:
+HOLDS = holds(NO_MUSIC_SECONDS, True)
+
+
+def test_a_slideshow_for_each_150_photos_a_busy_day_more_but_not_all() -> None:
     busy = [photo(i, i * 0.5, embedding=unit(i)) for i in range(1, 601)]
     quiet = [photo(2000 + i, 24 * 60 + i * 20) for i in range(8)]
     clips = plan_album(ALBUM, "Party", busy + quiet)
+    assert len(clips) == 5, "608 photos left: five slideshows (D-131)"
+    assert [len(c.photos) for c in clips] == [HOLDS] * 5, "each as many as it holds"
     assert shown_in(clips, quiet) == 8, "a day of a few gives them all"
-    assert shown_in(clips, busy) == 292, "the rest of 300 photos, twenty minutes"
-    assert sum(c.report["days"][0].get("scene", 0) for c in clips) == 308
+    assert sum(c.report["days"][0].get("scene", 0) for c in clips) == 600 - 5 * HOLDS + 8
 
 
 def test_the_share_of_a_day_goes_to_each_of_its_scenes_by_their_size() -> None:
-    morning = [photo(i, i, embedding=unit(i)) for i in range(1, 401)]
-    evening = [photo(1000 + i, 10 * 60 + i, embedding=unit(1000 + i)) for i in range(50)]
-    clips = plan_album(ALBUM, "Day", morning + evening)
-    from_morning, from_evening = shown_in(clips, morning), shown_in(clips, evening)
-    assert from_morning + from_evening == 300
-    assert 25 <= from_evening <= 40 and from_morning > from_evening
+    morning = [photo(i, i, embedding=unit(i)) for i in range(1, 121)]
+    evening = [photo(1000 + i, 10 * 60 + i, embedding=unit(1000 + i)) for i in range(20)]
+    (clip,) = plan_album(ALBUM, "Day", morning + evening)
+    from_morning, from_evening = shown_in([clip], morning), shown_in([clip], evening)
+    assert from_morning + from_evening == HOLDS
+    assert 6 <= from_evening <= 10 and from_morning > from_evening
 
 
 # --- the year in parts ------------------------------------------------------------------------
 
 
-def test_a_long_year_is_cut_into_parts_of_at_most_five_minutes() -> None:
+def test_a_long_year_is_cut_into_parts_each_as_long_as_its_music() -> None:
     photos: list[PlanPhoto] = []
-    for d in range(20):  # twenty days of six photos shown: about 7 minutes
+    for d in range(20):  # twenty days of ten photos: two slideshows
         photos += day(1000 + d * 10, 10, start_minutes=d * 24 * 60)
     clips = plan_album(ALBUM, "Summer", photos)
-    assert len(clips) >= 2
-    assert [c.part for c in clips] == list(range(1, len(clips) + 1))
+    assert [c.part for c in clips] == [1, 2]
     for clip in clips:
-        assert 120 <= clip.seconds <= CLIP_MAX_SECONDS + 5, clip.seconds
+        assert clip.seconds == pytest.approx(NO_MUSIC_SECONDS, abs=0.5), clip.seconds
     shown = [p for c in clips for p in c.photos]
     assert len(shown) == len(set(shown)), "each photo in one part"
     assert clips[0].last < clips[1].first, "parts follow each other in time"
@@ -400,15 +402,13 @@ def test_a_long_year_is_cut_into_parts_of_at_most_five_minutes() -> None:
 
 def test_parts_are_cut_between_days_where_they_can_be() -> None:
     photos: list[PlanPhoto] = []
-    for d in range(8):  # eight days of a trip, about two minutes each
+    for d in range(8):  # eight days of a trip
         photos += [photo(10000 * (d + 1) + i, d * 24 * 60 + i * 5) for i in range(40)]
     clips = plan_album(ALBUM, "Trip", photos)
-    assert len(clips) >= 4
+    assert len(clips) == 3
     days_of = [{p.taken.date() for p in photos if p.asset_id in set(c.photos)} for c in clips]
     for a, b in itertools.pairwise(days_of):
         assert not a & b, "a day in one part only"
-    for clip in clips:
-        assert clip.seconds <= CLIP_MAX_SECONDS + 5, clip.seconds
 
 
 def test_a_busy_day_is_cut_at_its_longest_pause() -> None:
@@ -418,25 +418,48 @@ def test_a_busy_day_is_cut_at_its_longest_pause() -> None:
         photo(1000 + i, 150 * 0.6 + 60 + i * 0.6, embedding=unit(1000 + i)) for i in range(250)
     ]
     clips = plan_album(ALBUM, "Wedding", ceremony + dinner)
-    assert len(clips) >= 4
-    for clip in clips:
-        assert clip.seconds <= CLIP_MAX_SECONDS + 5, clip.seconds
+    assert len(clips) == 3
     ends = [c.photos[-1] for c in clips]
     shown = [p.asset_id for p in ceremony if p.asset_id in {a for c in clips for a in c.photos}]
     assert shown[-1] in ends, "a part ends where the ceremony ends"
 
 
-def test_a_season_is_at_most_twenty_minutes_every_day_keeps_its_place() -> None:
+def test_a_long_season_has_a_slideshow_for_each_150_photos_every_day_keeps_its_place() -> None:
     photos: list[PlanPhoto] = []
     for d in range(100):  # a hundred busy days
         photos += [photo(100000 + d * 100 + i, d * 24 * 60 + i * 5) for i in range(60)]
     clips = plan_album(ALBUM, "Year", photos)
-    extra = TITLE_SECONDS + CREDITS_SECONDS
-    assert sum(c.seconds - extra for c in clips) <= SEASON_SECONDS + 60
+    assert len(clips) == 40
     days_shown = {
         p.taken.date() for p in photos if p.asset_id in {a for c in clips for a in c.photos}
     }
     assert len(days_shown) == 100, "every day still has its place"
+
+
+def test_each_slideshow_takes_the_next_piece_and_as_many_photos_as_it_holds() -> None:
+    photos = [photo(i, i * 5) for i in range(1, 301)]
+    pieces = [Piece("long", 200.0), Piece("short", 100.0)]
+    clips = plan_album(ALBUM, "Trip", photos, pieces=pieces)
+    assert [c.piece for c in clips] == ["long", "short"]
+    assert [len(c.photos) for c in clips] == [holds(200.0, True), holds(100.0, True)]
+    assert [round(c.seconds) for c in clips] == [200, 100], "they fill their music"
+
+
+def test_a_few_photos_take_the_longest_piece_they_fill_or_end_early() -> None:
+    photos = [photo(i, i * 5) for i in range(1, 31)]
+    pieces = [Piece("long", 300.0), Piece("short", 100.0), Piece("middle", 130.0)]
+    (clip,) = plan_album(ALBUM, "Trip", photos, pieces=pieces)
+    assert clip.piece == "middle" and len(clip.photos) == holds(130.0, True)
+    (alone,) = plan_album(ALBUM, "Trip", photos, pieces=[Piece("long", 300.0)])
+    assert alone.piece == "long" and len(alone.photos) == 30
+    assert alone.seconds < 200, "not stretched: the piece ends early, at a phrase (D-130)"
+
+
+def test_the_years_go_on_with_the_next_piece() -> None:
+    photos = [photo(i + 1000 * y, y * 365 * 24 * 60 + i * 5) for y in range(3) for i in range(60)]
+    pieces = [Piece("a", 100.0), Piece("b", 100.0), Piece("c", 100.0)]
+    clips = plan_album(ALBUM, "Years", photos, pieces=pieces)
+    assert [c.piece for c in clips] == ["a", "b", "c"]
 
 
 def test_an_album_of_one_season_is_one_slideshow_of_all_its_years() -> None:
