@@ -307,7 +307,9 @@ placed after that season. An album of photos only becomes a show of slideshows o
   first beat of a bar, each photo of a scene for the same number of bars (2.5 to 6 seconds), counted
   from where a part of the music begins; a dissolve begins on that first beat and lasts whole beats,
   a fade between scenes is black on it, and a new scene comes where the music begins a new part.
-  Where the music has no steady beat, the photos change on the beats the model is surest of. The
+  Where the music has no steady beat, the photos change on the beats the model is surest of. Some
+  pieces of the set come with a cut map: the photos change where a person marked them, often in the
+  pause between two phrases of the melody rather than on the first beat. The
   beats and bars are found by a music model (Beat This!) and a dynamic Bayesian network, both on
   the CPU, once for each piece. The music is named in the description of every
   slideshow and, unless you switch it off, in its end credits. The rights to music you add are yours.

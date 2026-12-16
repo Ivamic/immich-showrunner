@@ -20,11 +20,17 @@ from showrunner.slideshow.photos import PhotoLook
 from showrunner.slideshow.plan import Clip, Piece, PlanPhoto, Shot, Transition, plan_album
 from showrunner.slideshow.score import (
     ENDING_FADE,
+    FADE_OUT,
+    MARKED,
+    ON_BARS,
     PEAK_LIMIT,
+    PHRASES,
     TARGET_LUFS,
     Track,
     choose_tracks,
     fit_to_music,
+    photos_for,
+    phrase_cuts,
 )
 
 
@@ -401,3 +407,84 @@ def test_a_wistful_piece_is_never_chosen_for_another_mood() -> None:
     pieces = [Track("sad", analysis(), "", "wistful"), Track("calm", analysis(), "", "calm")]
     assert [t.id for t in choose_tracks(pieces, "upbeat", "album")] == ["calm"]
     assert [t.id for t in choose_tracks(pieces, "wistful", "album")] == ["sad"]
+
+
+# --- changes set in advance (D-126) ------------------------------------------------------------
+
+
+def phrased(seconds: float = 120.0, where: int = 2) -> MusicAnalysis:
+    """A piece at 120 BPM in 4/4 whose melody pauses on beat `where` of every second bar."""
+    a = analysis(seconds)
+    lulls = tuple(1.0 if i % 8 == where else 0.0 for i in range(len(a.beats)))
+    return replace(a, lulls=lulls)
+
+
+def test_between_phrases_the_photos_change_where_the_melody_pauses() -> None:
+    a = phrased()
+    cuts = phrase_cuts(a)
+    beats = list(a.beats)
+    assert len(cuts) > 10
+    assert all(beats.index(t) % 8 == 2 for t in cuts), "on the third beat, every two bars"
+    assert phrase_cuts(replace(a, lulls=())) == [], "without lulls, none"
+
+
+def planned(track: Track, photos: int = 60, *, credits: bool = True) -> Clip:
+    a = track.analysis
+    holds = photos_for(track, credits)
+    assert holds is not None
+    items = [photo_of(n, (n - 1) // 10) for n in range(1, photos + 1)]
+    (made,) = plan_album(
+        album_id(1),
+        "Trip",
+        items,
+        credits=credits,
+        pieces=[Piece(track.id, a.end - a.start, holds)],
+    )
+    return fit_to_music(made, track)
+
+
+def test_a_marked_piece_changes_on_its_marks_and_ends_with_them() -> None:
+    a = analysis(90)
+    marks = tuple(a.start + 4.0 + 4.3 * k for k in range(19))
+    track = Track("m", a, "m", "calm", rule=MARKED, cuts=marks)
+    made = planned(track)
+    assert len(made.photos) == photos_for(track, True) == 18
+    assert cut_times(made) == pytest.approx([t - a.start for t in marks])
+    assert made.seconds == pytest.approx(a.end - a.start), "the credits end with the piece"
+    assert made.music[0].fade_out == pytest.approx(ENDING_FADE)
+
+
+def test_a_phrased_piece_changes_on_its_phrases() -> None:
+    a = phrased()
+    track = Track("p", a, "p", "calm", rule=PHRASES)
+    made = planned(track)
+    beats, _ = grid(track)
+    assert on(cut_times(made), beats)
+    assert [round((t + a.start - a.beats[0]) / 0.5) % 8 for t in cut_times(made)] == [2] * (
+        len(made.photos) + 1
+    )
+    assert made.seconds == pytest.approx(a.end - a.start)
+
+
+def test_fewer_photos_than_marks_end_at_a_phrase_on_their_marks() -> None:
+    a = analysis(200)
+    marks = tuple(a.start + 4.0 + 4.3 * k for k in range(44))
+    track = Track("m", a, "m", "calm", rule=MARKED, cuts=marks)
+    made = planned(track, photos=12)
+    assert len(made.photos) == 12
+    assert cut_times(made) == pytest.approx([t - a.start for t in marks[:13]])
+    assert made.seconds < 80 and made.music[0].fade_out == pytest.approx(FADE_OUT)
+
+
+def test_without_credits_the_last_marked_photo_lasts_to_the_end() -> None:
+    a = analysis(90)
+    marks = tuple(a.start + 4.0 + 4.3 * k for k in range(19))
+    track = Track("m", a, "m", "calm", rule=MARKED, cuts=marks)
+    made = planned(track, credits=False)
+    assert made.shots[-1].kind == "photo"
+    assert made.seconds == pytest.approx(a.end - a.start)
+
+
+def test_on_the_bars_nothing_is_set_in_advance() -> None:
+    assert photos_for(track(1), True) is None
+    assert Track("x", analysis(), "", "calm").rule == ON_BARS

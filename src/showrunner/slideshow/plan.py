@@ -384,10 +384,12 @@ class Clip:
 
 @dataclass(frozen=True)
 class Piece:
-    """A piece of music a slideshow may be planned for: its id and how long it sounds."""
+    """A piece of music a slideshow may be planned for: its id, how long it sounds, and how
+    many photos it holds when its changes are set in advance (`score.photos_for`)."""
 
     id: str
     seconds: float
+    photos: int | None = None
 
 
 def holds(seconds: float, credits: bool) -> int:
@@ -395,6 +397,10 @@ def holds(seconds: float, credits: bool) -> int:
     the credits."""
     room = seconds - TITLE_SECONDS - (CREDITS_SECONDS if credits else 0.0)
     return max(1, int(room // PHOTO_SECONDS))
+
+
+def _holds(piece: Piece, credits: bool) -> int:
+    return piece.photos if piece.photos else holds(piece.seconds, credits)
 
 
 def _rect(values: Sequence[float]) -> Rect:
@@ -447,7 +453,7 @@ def plan_album(
         for stretch in _stretches(kept_days, math.ceil(count / CLIP_PHOTOS)):
             sizes = [sum(len(s) for s in d) for d in stretch]
             piece, turn = _piece(pieces, turn, sum(sizes), credits)
-            shares = _shares(sizes, holds(piece.seconds, credits))
+            shares = _shares(sizes, _holds(piece, credits))
             chosen_days = [
                 _choose(d, share, fates, worth) if worth is not None else _pick(d, share, fates)
                 for d, share in zip(stretch, shares, strict=True)
@@ -457,7 +463,8 @@ def plan_album(
                 for d in chosen_days
                 for scene in d
             ]
-            parts.append(_fill(timed, piece.seconds, credits))
+            # Changes set in advance give each photo its place: no need to fill.
+            parts.append(timed if piece.photos else _fill(timed, piece.seconds, credits))
             planned.append(piece.id)
         starts = [min(p.taken for scene in part for p, _ in scene) for part in parts]
         for index, part in enumerate(parts, start=1):
@@ -497,7 +504,7 @@ def _piece(pieces: Sequence[Piece], turn: int, photos: int, credits: bool) -> tu
     if not pieces:
         return Piece("", NO_MUSIC_SECONDS), turn
     order = [(turn + i) % len(pieces) for i in range(len(pieces))]
-    filled = [i for i in order if holds(pieces[i].seconds, credits) <= photos]
+    filled = [i for i in order if _holds(pieces[i], credits) <= photos]
     if filled and filled[0] == order[0]:
         chosen = order[0]
     elif filled:

@@ -6,7 +6,9 @@ mood that follows from them.
 The beats and the first beats of the bars are found by Beat This! (`beats.py`) when its model
 is there. Without it, or when it hears too few beats, they are found the classic way (D-099): an
 envelope of the attacks, the tempo by its autocorrelation, the beats by dynamic programming (Ellis,
-2007), the first beat of the bar by where the low notes fall. Loudness is measured by the ebur128
+2007), the first beat of the bar by where the low notes fall. Where a phrase ends is heard by the
+melody (1-4 kHz) falling quiet on a beat and coming in again after it (`lulls`, D-126).
+Loudness is measured by the ebur128
 filter of FFmpeg (EBU R128, through PyAV). Blocking: run it in the worker."""
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import numpy as np
 if TYPE_CHECKING:
     from showrunner.slideshow.beats import BeatTracker
 
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 """Raised when music is looked at differently, so kept analyses are made again."""
 MIN_SECONDS, MAX_SECONDS = 30.0, 15 * 60.0
 MAX_BYTES = 50 * 1024 * 1024
@@ -39,6 +41,12 @@ TEMPO_PRIOR = 110.0
 TIGHTNESS = 100.0
 SECTION_MIN_SECONDS = 12.0
 MIN_BEATS = 8
+MELODY_BAND = (1000.0, 4000.0)
+"""Where the melody is heard (the voice, the lead instrument), Hz."""
+LULL_AROUND = (-1.0, 1.0)
+LULL_AFTER = (1.0, 3.0)
+"""A lull on a beat: few notes of the melody begin from a beat before it to a beat after, many
+from one beat after to three."""
 """A model that hears fewer beats than this in a piece is not believed."""
 
 MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
@@ -85,10 +93,13 @@ class MusicAnalysis:
     beat_model: str = ""
     """The model the beats were looked for with (`ModelFile.id`); "" when there was none, and the
     piece is looked at again when there is."""
+    lulls: tuple[float, ...] = ()
+    """For each beat, how much a phrase ends there (`lulls`): the melody quiet around it and
+    coming in after it; higher is more."""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        for name in ("beats", "downbeats", "sections", "sure"):
+        for name in ("beats", "downbeats", "sections", "sure", "lulls"):
             data[name] = [round(v, 3) for v in data[name]]
         data["energy"] = [round(v, 1) for v in data["energy"]]
         for name in ("seconds", "start", "end", "loudness", "true_peak", "tempo"):
@@ -100,7 +111,7 @@ class MusicAnalysis:
         if data.get("v") != ANALYSIS_VERSION:
             return None
         fields = {k: v for k, v in data.items() if k != "v"}
-        for name in ("beats", "downbeats", "sections", "energy", "sure"):
+        for name in ("beats", "downbeats", "sections", "energy", "sure", "lulls"):
             fields[name] = tuple(float(v) for v in fields.get(name, ()))
         return cls(**fields)
 
@@ -165,6 +176,7 @@ def analyse(path: Path, tracker: BeatTracker | None = None, tracker_id: str = ""
         pulse=pulse,
         sure=tuple(float(b) for b in sure),
         beat_model=tracker_id if tracker else "",
+        lulls=tuple(float(v) for v in lulls(spectrum, np.asarray(beats, dtype=float))),
     )
 
 
@@ -300,6 +312,31 @@ def magnitudes(mono: np.ndarray) -> np.ndarray:
         idx = np.arange(FFT)[None, :] + HOP * np.arange(first, min(frames, first + step))[:, None]
         out[first : first + len(idx)] = np.abs(np.fft.rfft(padded[idx] * window, axis=1))
     return out
+
+
+def lulls(spectrum: np.ndarray, beats: np.ndarray) -> np.ndarray:
+    """For each beat, how much a phrase ends there: how many more notes of the melody begin in
+    LULL_AFTER than in LULL_AROUND (in beats from it), against the mean over the piece."""
+    if len(beats) < 2:
+        return np.zeros(len(beats))
+    bins = np.fft.rfftfreq(FFT, 1 / RATE)
+    band = (bins >= MELODY_BAND[0]) & (bins < MELODY_BAND[1])
+    log = np.log1p(spectrum[:, band])
+    notes = np.maximum(0.0, np.diff(log, axis=0)).sum(axis=1)
+    beat = float(np.median(np.diff(beats)))
+
+    def density(a: float, b: float) -> float:
+        first = max(0, int(a * FPS))
+        return (
+            float(notes[first : max(first + 1, int(b * FPS))].mean()) if first < len(notes) else 0.0
+        )
+
+    around = np.array(
+        [density(t + LULL_AROUND[0] * beat, t + LULL_AROUND[1] * beat) for t in beats]
+    )
+    after = np.array([density(t + LULL_AFTER[0] * beat, t + LULL_AFTER[1] * beat) for t in beats])
+    result: np.ndarray = (after - around) / (float(after.mean()) + 1e-9)
+    return result
 
 
 def onset_envelopes(spectrum: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

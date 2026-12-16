@@ -12,7 +12,11 @@ file, and what is still unknown is simply not shown (D-089). Nothing is checked 
 rights to one's own music are one's own.
 
 Each piece is looked at once (`music.analyse`, in the worker); the analysis is kept next to the
-music, by the SHA-256 of the file."""
+music, by the SHA-256 of the file.
+
+A piece of the set may have a cut map in `cuts/<id>.json` (D-126): how its photos change (on the
+bars, between phrases, or where a person marked them) and the marks, for the file of that SHA-256
+only. The user's own pieces change on the bars (`score.rule_of`)."""
 
 from __future__ import annotations
 
@@ -31,11 +35,12 @@ import httpx2
 import yaml
 
 from showrunner.slideshow.music import ANALYSIS_VERSION, MusicAnalysis, MusicError
-from showrunner.slideshow.score import Track
+from showrunner.slideshow.score import MARKED, ON_BARS, PHRASES, Track, rule_of
 
 log = logging.getLogger(__name__)
 
 SET_MANIFEST = Path(__file__).parent / "music_set.json"
+CUT_MAPS = Path(__file__).parent / "cuts"
 AUDIO = (".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".wav")
 MOODS = ("calm", "wistful", "bright", "upbeat", "solemn", "cinematic")
 """D-100: by energy and colour; wistful (slow and sad) is never chosen for an album on its own.
@@ -59,6 +64,10 @@ class Piece:
     mood: str = ""
     changed: bool = True
     """Cut and faded by the app: the credit says so (CC BY asks for it)."""
+    rule: str = ""
+    """How its photos change, from its cut map; "" to tell by the music (`score.rule_of`)."""
+    cuts: tuple[float, ...] = ()
+    """Where its photos change, from its cut map (MARKED), seconds into the piece."""
 
     @property
     def credit(self) -> str:
@@ -116,9 +125,26 @@ def set_pieces(data_dir: Path) -> list[Piece]:
                 mood=entry["mood"],
                 # Public domain and CC0 ask for nothing; the line is kept as a courtesy.
                 changed=entry["license"].startswith("CC BY"),
+                **cut_map(entry["id"], entry["sha256"]),
             )
         )
     return result
+
+
+def cut_map(piece_id: str, sha256: str) -> dict[str, Any]:
+    """The rule and the marks of a piece of the set from its cut map, as fields of `Piece`;
+    nothing when it has none, or one made for another file."""
+    path = CUT_MAPS / f"{piece_id}.json"
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("sha256") != sha256:
+        log.warning("music: the cut map of %s is for another file; left out", piece_id)
+        return {}
+    rule = data.get("rule")
+    if rule not in (ON_BARS, PHRASES, MARKED):
+        raise ValueError(f"unknown rule {rule!r} in the cut map of {piece_id}")
+    return {"rule": rule, "cuts": tuple(float(t) for t in data.get("cuts", ()))}
 
 
 async def ensure_set(data_dir: Path, *, transport: httpx2.AsyncBaseTransport | None = None) -> int:
@@ -286,7 +312,16 @@ def tracks(pieces: Iterable[Piece], cache: Path) -> list[Track]:
     for piece in pieces:
         found = kept(piece, cache)
         if isinstance(found, MusicAnalysis):
-            result.append(Track(piece.id, found, piece.credit, piece.mood or found.mood))
+            result.append(
+                Track(
+                    piece.id,
+                    found,
+                    piece.credit,
+                    piece.mood or found.mood,
+                    rule=piece.rule or rule_of(found),
+                    cuts=piece.cuts,
+                )
+            )
     return result
 
 

@@ -93,6 +93,17 @@ PENALTY = {LONE: 0.0, BEAT: 0.35, DOWNBEAT: 0.0, SECTION: -0.2}
 SCENE_PENALTY = {LONE: 0.0, BEAT: 1.5, DOWNBEAT: 0.0, SECTION: -0.6}
 
 
+ON_BARS, PHRASES, MARKED = "bars", "phrases", "marked"
+"""How the photos of a piece change (D-126), one way for the whole piece: on the first beats of
+bars (as in 0.6.0); in the pauses between phrases (`phrase_cuts`); where a person marked them
+(a cut map of the music set)."""
+PHRASE_SECONDS = 4.0
+"""A photo stays about this long between phrases: the whole number of bars nearest it."""
+PHRASE_PENALTY = 0.4
+"""How much worse a change half a bar off that is than one in a clear pause (spreads of the
+lulls of the piece), as the square of the beats off, for bars of four beats."""
+
+
 @dataclass(frozen=True)
 class Track:
     """A piece of music the slideshows may use."""
@@ -102,6 +113,9 @@ class Track:
     credit: str
     """One line: the title, who made it, the licence."""
     mood: str
+    rule: str = ON_BARS
+    cuts: tuple[float, ...] = ()
+    """MARKED: where the photos change, seconds into the piece."""
 
 
 @dataclass(frozen=True)
@@ -122,6 +136,75 @@ def choose_tracks(tracks: Sequence[Track], mood: str, key: str) -> list[Track]:
         return hashlib.sha256(f"{key}/{track.id}".encode()).hexdigest()
 
     return sorted(fitting, key=rank)
+
+
+def phrase_cuts(a: MusicAnalysis) -> list[float]:
+    """Where the photos change in the pauses between phrases: on the beats where the melody
+    falls quiet and comes in again after (`MusicAnalysis.lulls`), about PHRASE_SECONDS apart in
+    whole bars (half a bar more or less), chosen together by dynamic programming."""
+    beats = np.array(a.beats)
+    if len(beats) < 2 or len(a.lulls) != len(beats):
+        return []
+    lulls = np.array(a.lulls)
+    score = (lulls - lulls.mean()) / (float(lulls.std()) or 1.0)
+    beat = float(np.median(np.diff(beats)))
+    meter = max(2, a.meter)
+    target = meter * max(1, round(PHRASE_SECONDS / (beat * meter)))
+    low, high = max(2, target - meter // 2), target + meter // 2
+    weight = PHRASE_PENALTY * (2 * meter / target) ** 2
+    count = len(beats)
+    best = np.full(count, -np.inf)
+    before = np.full(count, -1)
+    best[: min(count, high)] = score[: min(count, high)]
+    for i in range(count):
+        for gap in range(low, high + 1):
+            j = i - gap
+            if j >= 0 and best[j] > -np.inf:
+                value = best[j] + score[i] - weight * (gap - target) ** 2
+                if value > best[i]:
+                    best[i], before[i] = value, j
+    tail = max(0, count - high)
+    i = tail + int(np.argmax(best[tail:]))
+    path: list[int] = []
+    while i >= 0:
+        path.append(i)
+        i = int(before[i])
+    return [float(beats[k]) for k in reversed(path)]
+
+
+def rule_of(a: MusicAnalysis) -> str:
+    """How the photos change in a piece without a cut map: on the bars. The pauses between
+    phrases are not told from the music alone yet: in Rainbows and Touching Moments they are as
+    clear and as far from the first beats, but the photos change between phrases in the one and
+    on the bars in the other (marked by a person); the marks of the music set will tell."""
+    del a
+    return ON_BARS
+
+
+def _slots(track: Track, credits: bool) -> list[float] | None:
+    """Where the photos of a piece change, in slideshow time, when they are set in advance
+    (PHRASES, MARKED): the first into the first photo (after the title), the last into the
+    credits (or a photo before the end without them). None on the bars."""
+    a = track.analysis
+    if track.rule == MARKED and track.cuts:
+        times = list(track.cuts)
+    elif track.rule == PHRASES:
+        times = phrase_cuts(a)
+    else:
+        return None
+    finish = a.end - a.start
+    last = finish - (CREDITS_MIN if credits else CUT_MIN)
+    slots = [t - a.start for t in times]
+    slots = [t for t in slots if TITLE_SECONDS - 1 <= t <= last]
+    return slots if len(slots) >= 2 else None
+
+
+def photos_for(track: Track, credits: bool) -> int | None:
+    """How many photos a piece holds when its changes are set in advance; None on the bars."""
+    slots = _slots(track, credits)
+    if slots is None:
+        return None
+    return len(slots) - 1 if credits else len(slots)
 
 
 def fit_to_music(clip: Clip, track: Track | None) -> Clip:
@@ -148,6 +231,25 @@ def fit_to_music(clip: Clip, track: Track | None) -> Clip:
     finish = a.end - a.start  # where the piece ends, in slideshow time
     low, high = (CREDITS_MIN, CREDITS_MAX) if clip.credits else (1.0, 4.0)
     wanted = (low + high) / 2
+
+    slots = _slots(track, clip.credits)
+    if slots is not None and len(slots) >= len(photos) + (1 if clip.credits else 0):
+        # Changes set in advance: each photo from one to the next.
+        n = len(photos)
+        if clip.credits:
+            cuts = slots[: n + 1]
+        else:
+            cuts = [*slots[:n], finish if len(slots) == n else slots[n]]
+        whole = len(cuts) == len(slots) + (0 if clip.credits else 1)
+        if whole:
+            end, part = finish, replace(part, fade_out=ENDING_FADE)
+        else:
+            end = _ending(marks, cuts[-1], clip.credits)
+        beats = np.array([m.at for m in marks])
+        retimed = _retime(shots, photos, cuts, end, beats)
+        music = _trim([part], end)
+        credits = (track.credit,) if music else ()
+        return replace(clip, shots=tuple(retimed), music=tuple(music), music_credits=credits)
 
     # Made longer or shorter until the last photo gives way where the piece can end after it.
     scale = 1.0
@@ -488,4 +590,14 @@ def _trim(parts: list[AudioPart], end: float) -> list[AudioPart]:
     return kept
 
 
-__all__ = ["Track", "choose_tracks", "fit_to_music"]
+__all__ = [
+    "MARKED",
+    "ON_BARS",
+    "PHRASES",
+    "Track",
+    "choose_tracks",
+    "fit_to_music",
+    "photos_for",
+    "phrase_cuts",
+    "rule_of",
+]

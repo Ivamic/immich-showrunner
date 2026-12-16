@@ -47,7 +47,7 @@ from showrunner.slideshow.music import MusicAnalysis, MusicError
 from showrunner.slideshow.plan import Clip, plan_album, years
 from showrunner.slideshow.plan import Piece as Planned
 from showrunner.slideshow.render import RenderError, RenderOptions
-from showrunner.slideshow.score import Track, choose_tracks, fit_to_music
+from showrunner.slideshow.score import Track, choose_tracks, fit_to_music, photos_for
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, music_line
 from showrunner.store.registry import Registry
 from showrunner.sync.slideshow import PhotoReport, plan_inputs
@@ -260,7 +260,10 @@ async def plan_specials(
                 else context.places
             ),
             level=choice.level_horizon if choice is not None else True,
-            pieces=[Planned(t.id, t.analysis.end - t.analysis.start) for t in pieces],
+            pieces=[
+                Planned(t.id, t.analysis.end - t.analysis.start, photos_for(t, context.credits))
+                for t in pieces
+            ],
         )
         clips = music_in_turn(clips, pieces)
         specials = specials_of(show, clips, style)

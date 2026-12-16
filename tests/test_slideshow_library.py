@@ -5,6 +5,7 @@ album from its photos."""
 
 import hashlib
 import io
+import itertools
 import json
 import zipfile
 from dataclasses import replace
@@ -19,6 +20,7 @@ from showrunner.slideshow import library
 from showrunner.slideshow.content import album_mood, prompts
 from showrunner.slideshow.library import (
     Piece,
+    cut_map,
     ensure_set,
     forget_others,
     own_pieces,
@@ -236,3 +238,49 @@ def test_what_is_kept_about_pieces_no_longer_there_is_forgotten(tmp_path: Path) 
     ), "the set's own stay even while its file is missing"
     assert forget_others([here], cache) == 0
     assert forget_others([here], tmp_path / "none") == 0, "no cache yet"
+
+
+def test_the_cut_maps_shipped_are_for_pieces_of_the_set() -> None:
+    manifest = {t["id"]: t for t in library.set_manifest()["tracks"]}
+    maps = sorted(library.CUT_MAPS.glob("*.json"))
+    assert maps
+    for path in maps:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        assert data["piece"] == path.stem and data["piece"] in manifest
+        found = cut_map(path.stem, manifest[path.stem]["sha256"])
+        assert found["rule"] in ("bars", "phrases", "marked")
+        cuts = found["cuts"]
+        assert list(cuts) == sorted(cuts) and all(b - a >= 1.0 for a, b in itertools.pairwise(cuts))
+        assert set(data.get("sections", ())) <= set(cuts)
+
+
+def test_a_cut_map_for_another_file_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(library, "CUT_MAPS", tmp_path)
+    (tmp_path / "one.json").write_text(
+        json.dumps({"piece": "one", "sha256": "a" * 64, "rule": "marked", "cuts": [4.0, 8.0]}),
+        encoding="utf-8",
+    )
+    assert cut_map("one", "a" * 64) == {"rule": "marked", "cuts": (4.0, 8.0)}
+    assert cut_map("one", "b" * 64) == {}
+    assert cut_map("two", "a" * 64) == {}
+
+
+def test_a_piece_of_the_set_changes_as_its_map_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(library, "CUT_MAPS", tmp_path)
+    (tmp_path / "x.json").write_text(
+        json.dumps({"piece": "x", "sha256": "s", "rule": "marked", "cuts": [4.0, 8.5]}),
+        encoding="utf-8",
+    )
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    mapped = Piece("set/x", tmp_path / "x.ogg", "s", **cut_map("x", "s"))
+    plain = Piece("own/y", tmp_path / "y.ogg", "t")
+    for one in (mapped, plain):
+        remember(one, cache, analysis())
+    found = {t.id: t for t in tracks([mapped, plain], cache)}
+    assert (found["set/x"].rule, found["set/x"].cuts) == ("marked", (4.0, 8.5))
+    assert (found["own/y"].rule, found["own/y"].cuts) == ("bars", ())

@@ -166,6 +166,11 @@ def test_what_is_not_music_is_refused(tmp_path: Path) -> None:
         analyse(video)
 
 
+def test_each_beat_says_how_much_a_phrase_ends_there(steady: MusicAnalysis) -> None:
+    assert len(steady.lulls) == len(steady.beats)
+    assert any(v != 0 for v in steady.lulls)
+
+
 def test_an_analysis_is_kept_as_plain_data(steady: MusicAnalysis) -> None:
     data = steady.to_dict()
     again = MusicAnalysis.from_dict(data)

@@ -49,6 +49,13 @@ between releases.
   its mood, or ends the piece early at a phrase. There is no more crossing over from one piece to
   the next, and no more twenty minutes a season: a long year has more slideshows, a photo not
   chosen for the music is not shown. Every slideshow is made again.
+- **Photos change where the music asks for it**: a piece of the set may come with a cut map, the
+  places a person marked for its changes, often in the pause between two phrases rather than on
+  the first beat of a bar (Rainbows, Touching Moments, Water Lily so far); a slideshow on such a
+  piece holds a photo for each place and ends with the piece. Each beat of a piece is now also
+  measured for how much a phrase ends there (the melody falling quiet and coming in again), for
+  the changes between phrases: the pieces are looked at again once, after the update (about ten
+  minutes for the set).
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media
