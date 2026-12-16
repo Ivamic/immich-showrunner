@@ -36,6 +36,12 @@ between releases.
 - **Near copies are told by SigLIP 2** once photos have its vector: photos taken one after
   another are one when very alike, or fairly alike and taken within five seconds; without the
   vector, as before.
+- **Slideshows choose photos by what they are worth and where they were taken**, once photos have
+  their SigLIP 2 vector: within a day, photos are chosen one by one by how much SigLIP 2 finds them
+  worth showing and how good they are as pictures, each less for every photo of its place (a
+  beach, a street, a church) already chosen and for its likeness to those chosen. A day by the sea
+  gives one or two photos of the beach, the rest from other places; a party keeps its order of
+  time. Without the vector, photos are chosen as before.
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media

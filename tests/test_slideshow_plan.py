@@ -30,6 +30,7 @@ from showrunner.slideshow.plan import (
     PlanPhoto,
     Transition,
     camera,
+    places,
     plan_album,
     scenes,
     series,
@@ -303,6 +304,34 @@ def test_the_photos_chosen_in_a_scene_are_unlike_each_other() -> None:
     rest = [photo(10 + i, 10 + i * 0.5, embedding=unit(i), score=0.3) for i in range(400)]
     (first, *_) = plan_album(ALBUM, "Trip", twins + rest)
     assert asset_id(1) in first.photos and asset_id(2) not in first.photos
+
+
+def test_photos_alike_on_average_are_one_place() -> None:
+    beach, street = siglip(1), siglip(2)
+    vectors = np.array(
+        [alike(beach, 0.95, 10 + i) for i in range(4)]
+        + [alike(street, 0.95, 20 + i) for i in range(3)]
+        + [siglip(3)]
+    )
+    labels = places(vectors @ vectors.T)
+    assert len(set(labels[:4])) == 1 and len(set(labels[4:7])) == 1
+    assert len(set(labels)) == 3, "two places and a photo of its own"
+
+
+def test_a_busy_day_takes_one_or_two_of_a_beach_and_the_rest_elsewhere() -> None:
+    sea = siglip(9999)
+    others = [
+        replace(photo(i, i * 0.5), vector=siglip(i)) for i in range(1, 601)
+    ]  # a day of many places
+    beach = [
+        replace(photo(1000 + i, 400 + i * 3, score=0.9), vector=alike(sea, 0.95, 1000 + i))
+        for i in range(30)
+    ]  # better as pictures than the rest, all of one beach
+    clips = plan_album(ALBUM, "Trip", others + beach)
+    assert shown_in(clips, others) + shown_in(clips, beach) == 300
+    assert 1 <= shown_in(clips, beach) <= 2
+    plain = [replace(p, vector=None) for p in others + beach]
+    assert shown_in(plan_album(ALBUM, "Trip", plain), beach) > 2, "without vectors, as before"
 
 
 def test_an_edit_in_immich_is_in_the_cut_list_and_makes_it_again() -> None:

@@ -41,6 +41,7 @@ from showrunner.slideshow.content import is_junk, shares
 from showrunner.slideshow.embed import similarity
 from showrunner.slideshow.horizon import Horizon, angle, kept, level_box, level_point
 from showrunner.slideshow.photos import PhotoLook, distance
+from showrunner.slideshow.quality import score as worth_of
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, months
 
 PLAN_VERSION = 6
@@ -75,6 +76,19 @@ VERSION_SIMILARITY = 0.7
 """Photos of one shot (the same number of file, taken at the same time: RAW and JPEG, an edit, a
 crop, a stitched panorama) are one photo when at least this alike: two cameras that gave the same
 number in the same second are not one (D-135)."""
+PLACE_SIMILARITY = 0.8
+"""Photos of a day this alike on average (SigLIP 2) are one place or theme: a beach, a street, a
+church (D-136)."""
+PLACE_PENALTY = 1.0
+LIKE_FROM = 0.8
+LIKE_PENALTY = 6.0
+"""What choosing a photo costs, in the units of its worth (one spread of the album): for each
+photo of its place already chosen, and for its likeness to the photo chosen that it is most
+alike, from LIKE_FROM up (the whole of LIKE_PENALTY at 1). Ten photos of a beach give one or two,
+the rest of the day goes to other places; at a party, where all is alike, the order of time
+stays (D-136)."""
+FACE_WORTH = 0.3
+"""A little more worth for a photo with people in it."""
 SERIES_HASH_BITS = 10
 SERIES_LIKENESS = 0.9
 """Without embeddings: hashes this close and colours this alike make a series."""
@@ -396,7 +410,11 @@ def plan_album(
             kept = [_keep(scene, fates, groups) for scene in day_scenes]
             kept_days.append([scene for scene in kept if scene])
         shares = _shares([sum(len(s) for s in d) for d in kept_days])
-        chosen_days = [_pick(d, share, fates) for d, share in zip(kept_days, shares, strict=True)]
+        worth = _worth([p for d in kept_days for scene in d for p in scene])
+        chosen_days = [
+            _choose(d, share, fates, worth) if worth is not None else _pick(d, share, fates)
+            for d, share in zip(kept_days, shares, strict=True)
+        ]
         chosen_days = [d for d in chosen_days if d]
         count = sum(len(scene) for d in chosen_days for scene in d)
         if count < MIN_PHOTOS:
@@ -650,6 +668,95 @@ def _pick(
         if keep:
             result.append([p for p in scene if p.asset_id in keep])
     return result
+
+
+def _worth(photos: Sequence[PlanPhoto]) -> dict[UUID, float] | None:
+    """What each photo of a year is worth choosing (D-136): how much SigLIP 2 finds it worth
+    showing and how good it is as a picture (sharp, well exposed, faces: `look.score`), each
+    against the photos of the year, a little more with people. None when a photo has no vector:
+    the choice by scenes, as before."""
+    if not photos or any(p.vector is None for p in photos):
+        return None
+    shown = _spread(np.array([worth_of(p.vector) for p in photos if p.vector is not None]))
+    good = _spread(np.array([p.look.score for p in photos]))
+    return {
+        p.asset_id: float(shown[i] + good[i]) + (FACE_WORTH if p.look.frame.faces else 0.0)
+        for i, p in enumerate(photos)
+    }
+
+
+def _spread(values: np.ndarray) -> np.ndarray:
+    """Values in spreads from their mean (all 0 when they are all the same)."""
+    deviation = float(values.std())
+    return (values - values.mean()) / deviation if deviation > 1e-9 else np.zeros_like(values)
+
+
+def _choose(
+    day_scenes: Sequence[Sequence[PlanPhoto]],
+    share: int,
+    fates: dict[UUID, str],
+    worth: dict[UUID, float],
+) -> list[list[PlanPhoto]]:
+    """The photos of a day, `share` of them, chosen one by one (D-136): each time the one worth
+    most, less what it costs to show it after those chosen (PLACE_PENALTY, LIKE_PENALTY); in the
+    order of taking, by scene. The rest are noted as "scene" (over the share)."""
+    day = [p for scene in day_scenes for p in scene]
+    if share >= len(day):
+        return [list(scene) for scene in day_scenes if scene]
+    vectors = np.array([_unit_vector(p.vector) for p in day if p.vector is not None])
+    alike = vectors @ vectors.T
+    place = places(alike)
+    value = np.array([worth[p.asset_id] for p in day])
+    taken_of_place = np.zeros(int(place.max()) + 1)
+    nearest = np.zeros(len(day))
+    open_ = np.ones(len(day), dtype=bool)
+    for _ in range(share):
+        cost = PLACE_PENALTY * taken_of_place[place] + LIKE_PENALTY * np.clip(
+            (nearest - LIKE_FROM) / (1 - LIKE_FROM), 0.0, None
+        )
+        best = int(np.argmax(np.where(open_, value - cost, -np.inf)))
+        open_[best] = False
+        taken_of_place[place[best]] += 1
+        nearest = np.maximum(nearest, alike[:, best])
+    keep = {p.asset_id for p, still in zip(day, open_, strict=True) if not still}
+    result = []
+    for scene in day_scenes:
+        for p in scene:
+            if p.asset_id not in keep:
+                fates[p.asset_id] = "scene"
+        chosen = [p for p in scene if p.asset_id in keep]
+        if chosen:
+            result.append(chosen)
+    return result
+
+
+def places(alike: np.ndarray) -> np.ndarray:
+    """The place (or theme) of each photo, from their likeness to each other: groups joined two
+    by two while their average likeness is at least PLACE_SIMILARITY (average linkage)."""
+    count = alike.shape[0]
+    link = alike.astype(np.float64).copy()
+    np.fill_diagonal(link, -np.inf)
+    size = np.ones(count)
+    group = np.arange(count)
+    for _ in range(count - 1):
+        a, b = divmod(int(np.argmax(link)), count)
+        if link[a, b] < PLACE_SIMILARITY:
+            break
+        # b joins a: its likeness to the others, by the sizes of the two (Lance-Williams).
+        merged = (size[a] * link[a] + size[b] * link[b]) / (size[a] + size[b])
+        link[a], link[:, a] = merged, merged
+        link[b], link[:, b] = -np.inf, -np.inf
+        link[a, a] = -np.inf
+        size[a] += size[b]
+        group[group == b] = a
+    _, numbered = np.unique(group, return_inverse=True)
+    return np.asarray(numbered, dtype=np.int64)
+
+
+def _unit_vector(vector: np.ndarray | None) -> np.ndarray:
+    assert vector is not None
+    norm = float(np.linalg.norm(vector))
+    return vector / norm if norm > 0 else vector
 
 
 def _unlike(scene: Sequence[PlanPhoto], count: int) -> list[PlanPhoto]:
@@ -1092,6 +1199,7 @@ __all__ = [
     "Transition",
     "camera",
     "level_of",
+    "places",
     "plan_album",
     "scenes",
     "series",
