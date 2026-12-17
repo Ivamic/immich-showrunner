@@ -19,14 +19,13 @@ between releases.
   How a photo is turned is measured once, with GeoCalib (ECCV 2024; its network runs in OpenCV)
   and the straight lines of the photo, and a photo is turned only when they agree, or GeoCalib is
   sure and the lines do not say otherwise; never when a face that matters would be cut, or a
-  panorama. The model (111 MB, CC BY 4.0) is downloaded on first use; photos looked at before are
+  panorama. The model (116 MB, CC BY 4.0) is downloaded on first use; photos looked at before are
   measured again on the next full syncs. On by default; each album can switch it off on its page
   (Level the horizon automatically).
 - **Photos are looked at with SigLIP 2** (Google, Apache-2.0; it runs in OpenCV), for what each
   photo shows and how much it is worth showing among the photos of its album: a happy moment
   above an empty wall or a document. The model (372 MB) is downloaded on first use; photos looked
-  at before get it on the next full syncs. Slideshows do not use it yet: the choice of photos by
-  it comes in the next steps.
+  at before get it on the next full syncs.
 - **The files of one shot show once in a slideshow**: RAW and JPEG, edits, crops and stitched
   panoramas of one photo (the same number of file, taken at the same time) are one photo, shown
   by the panorama when there is one, else by the best of them.
@@ -62,12 +61,12 @@ between releases.
   the next, and no more twenty minutes a season: a long year has more slideshows, a photo not
   chosen for the music is not shown. Every slideshow is made again.
 - **Photos change where the music asks for it**: a piece of the set may come with a cut map, the
-  places a person marked for its changes, often in the pause between two phrases rather than on
-  the first beat of a bar (Rainbows, Touching Moments, Water Lily so far); a slideshow on such a
+  places a person marked for its changes, often in the pause between two phrases rather than on the
+  first beat of a bar (ten pieces of the set; the others change on the bars); a slideshow on such a
   piece holds a photo for each place and ends with the piece. Each beat of a piece is now also
-  measured for how much a phrase ends there (the melody falling quiet and coming in again), for
-  the changes between phrases: the pieces are looked at again once, after the update (about ten
-  minutes for the set).
+  measured for how much a phrase ends there (the melody falling quiet and coming in again), for the
+  changes between phrases: the pieces are looked at again once, after the update (about ten minutes
+  for the set).
 - **Calmer joins between photos**: within a scene a photo may move a place or two so that
   standing and lying photos change shape less often, and a picture far apart in its light is not
   followed by one like the picture before it. Dissolves stay longer between photos alike, and are
@@ -87,6 +86,12 @@ between releases.
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media
   server heard of them only when the pass ended.
+
+### Security
+
+- No new dependency. Known vulnerabilities, checked for 0.7.0: none in the Python packages and none
+  in what the web page ships. Two moderate ones in minimatch under eslint, in the tools that check
+  the code of the page, remain as in 0.6.0, and do not reach the image.
 
 ## [0.6.0] - 2026-12-06
 
