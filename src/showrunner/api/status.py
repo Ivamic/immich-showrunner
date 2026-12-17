@@ -49,6 +49,8 @@ class Status(BaseModel):
     foreign: list[ForeignOut]
     slideshows_drawn: int
     slideshows_waiting: int
+    music_waiting: int = 0
+    """Pieces of music still to be looked at: no slideshow is drawn until they are."""
 
 
 class SyncRequest(BaseModel):
@@ -89,6 +91,7 @@ async def status(request: Request, user: CurrentUser) -> Status:
         foreign=[ForeignOut(path=x.path, detail=x.detail) for x in s.foreign],
         slideshows_drawn=s.slideshows_drawn,
         slideshows_waiting=s.slideshows_waiting,
+        music_waiting=s.music_waiting,
     )
 
 

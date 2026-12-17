@@ -183,6 +183,9 @@ class SlideshowOut(BaseModel):
     music: list[str]
     state: Literal["drawn", "older", "waiting"]
     """Drawn as planned; an older one shown while this one waits; none yet."""
+    waits_for: Literal["", "photos", "music"] = ""
+    """What it waits for before it is drawn: photos of its time or the music still to be
+    looked at (D-142); empty when it is drawn or only waits its turn."""
     report: dict[str, Any] = {}
     """Why photos were left out: `reasons` (junk, series, poor, scene), `scenes`, `days` (each
     with its photos, shown and reasons), `not_looked` (photos of the year not looked at yet)."""
@@ -257,6 +260,7 @@ async def album_slideshow(
                 left_out=planned["left_out"],
                 music=planned["music"],
                 state=state,
+                waits_for=planned.get("waiting", "") if state != "drawn" else "",
                 report=planned.get("report", {}),
             )
         )
@@ -350,6 +354,8 @@ async def choose(
     if body.other_music:
         values["music_seed"] = (current.music_seed if current is not None else 0) + 1
     if values:
+        # Drawn before the slideshows drawn again only for new rules (D-142).
+        values["prompt"] = True
         await registry.save_album_slideshow(album_id, **values)
         await registry.commit()
         state_of(request).request()

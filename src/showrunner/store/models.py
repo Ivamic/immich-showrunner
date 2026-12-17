@@ -262,6 +262,9 @@ class AlbumSlideshowRow(Base):
     # Poor photos left out and, with more than the music holds, the best chosen; off: every
     # photo but near copies and junk is shown (an album chosen by hand, D-141).
     cull: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # Changed on the page since its slideshows were last all written: they are drawn before
+    # those drawn again only for new rules (D-142).
+    prompt: Mapped[bool] = mapped_column(default=False, server_default=false())
     # The mood its photos suggest and the slideshows of the last pass (for the page).
     auto_mood: Mapped[str | None] = mapped_column(String(16), default=None)
     planned: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")

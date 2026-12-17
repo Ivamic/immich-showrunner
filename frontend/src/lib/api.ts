@@ -94,6 +94,8 @@ export interface Status {
 	foreign: { path: string; detail: string }[];
 	slideshows_drawn: number;
 	slideshows_waiting: number;
+	/** Pieces of music still to be looked at: no slideshow is drawn until they are. */
+	music_waiting: number;
 }
 
 export type SeasonMode = 'year' | 'single';
@@ -308,6 +310,8 @@ export interface Slideshow {
 	music: string[];
 	/** Drawn as planned; an older one shown while this one waits; none yet. */
 	state: 'drawn' | 'older' | 'waiting';
+	/** What it waits for before it is drawn: photos or music still to be looked at. */
+	waits_for: '' | 'photos' | 'music';
 	report: SlideshowReport;
 }
 

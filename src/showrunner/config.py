@@ -95,7 +95,8 @@ class Settings(BaseSettings):
     artwork_budget_seconds: int = Field(default=240, ge=10)
     # Slideshows of the photos of an album (in the making: so far its photos are only looked at).
     slideshow: bool = False
-    # Time a pass may spend looking at new photos; the rest waits for the next one.
+    # Time a pass may spend looking at new photos, and as much again at new music; the rest
+    # waits for the next one.
     slideshow_budget_seconds: int = Field(default=240, ge=10)
     # Threads a slideshow is drawn with: few, so that Immich and the media server keep theirs.
     slideshow_threads: int = Field(default=2, ge=1, le=64)

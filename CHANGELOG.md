@@ -76,6 +76,13 @@ between releases.
   one end to the other. Every slideshow is made again.
 - **A calm pace for landscapes**: an album whose photos mostly show no one (nature, views)
   is shown at about six seconds a photo instead of four, on whole bars of its music.
+- **A slideshow is drawn once its photos are ready**: a year waits until every photo of it is
+  looked at, with all the models there, so that it is not drawn again as the rest come in; the
+  years nearest that are looked at first, and the one drawn before stays meanwhile. Slideshows
+  not there yet are drawn first, then those of albums changed in Immich or on the page, then
+  those drawn again only for new rules. Music is looked at within the time of each sync, as
+  photos are, and no slideshow is drawn until all of it is; the status page tells how many
+  pieces are left, and the page of an album what each slideshow waits for.
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media

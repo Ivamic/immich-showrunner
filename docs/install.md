@@ -114,7 +114,7 @@ Status page.
 | `SHOWRUNNER_SLIDESHOW_PATH` | the location | Where the media servers see that folder, if not at the same path (Jellyfin in a container) |
 | `SHOWRUNNER_SLIDESHOW_THREADS` | `2` | Threads a slideshow is drawn with: few, so that Immich and the media server keep theirs |
 | `SHOWRUNNER_SLIDESHOW_RENDER_BUDGET_SECONDS` | `600` | Time a sync may spend drawing slideshows (a minute or two each); the rest are drawn in later syncs, the newest years first |
-| `SHOWRUNNER_SLIDESHOW_BUDGET_SECONDS` | `240` | Time a sync may spend looking at new photos (about a second a photo) |
+| `SHOWRUNNER_SLIDESHOW_BUDGET_SECONDS` | `240` | Time a sync may spend looking at new photos (about a second a photo), and as much again at new music; a slideshow is drawn once its photos and the music are all looked at |
 | `SHOWRUNNER_SLIDESHOW_CREDITS` | `true` | The credits at the end of a slideshow, until changed on the page |
 | `SHOWRUNNER_SLIDESHOW_TRASH_DAYS` | `90` | Days a slideshow drawn again or removed is kept in the trash |
 | `TZ` | — | Time zone of the server (for example `Europe/Berlin`), for the hours for drawing slideshows; UTC without it |
@@ -320,10 +320,13 @@ placed after that season. An album of photos only becomes a show of slideshows o
   (the beats are then found by a simpler way, and again with the model once it is there). Your
   photos and music never leave the server.
 - **Time**: drawing takes a minute or two for a few minutes of video, on two threads. The first
-  time, a large library takes hours: slideshows appear one by one, the newest years first. A slideshow
-  is drawn again when its photos, its music or the style of the album change; the one drawn before
-  stays in the library meanwhile, with its watched mark. The page shows the slideshow being drawn,
-  how far it is and how many wait.
+  time, a large library takes hours: slideshows appear one by one, the newest years first. A year is
+  drawn once all its photos are looked at (the years nearest that first), so that it is not drawn
+  again as the rest come in. A slideshow is drawn again when its photos, its music or the style of
+  the album change; the one drawn before stays in the library meanwhile, with its watched mark.
+  Slideshows not there yet are drawn first, then those of albums changed in Immich or on the page,
+  then those drawn again only because a new version draws them otherwise. The page shows the
+  slideshow being drawn, how far it is, how many wait and what for.
 - **Hours for drawing**: on the Slideshows page, a week by 24 hours you paint by dragging across it
   (the nights, for example, to leave the server free in the day). Outside the painted hours no
   slideshow is begun, and the one being drawn is finished; syncs go on at any hour. The hours are

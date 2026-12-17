@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -313,6 +313,17 @@ class Registry:
                 index_elements=[AlbumSlideshowRow.album_id], set_=values
             )
         )
+
+    async def settle_prompts(self, album_ids: Collection[UUID]) -> None:
+        """The slideshows of these albums are all written: their changes on the page are no
+        longer ahead of the rest (D-142)."""
+        ids = list(album_ids)
+        if ids:
+            await self._session.execute(
+                update(AlbumSlideshowRow)
+                .where(AlbumSlideshowRow.album_id.in_(ids), AlbumSlideshowRow.prompt.is_(True))
+                .values(prompt=False)
+            )
 
     async def disabled_music(self) -> set[str]:
         rows = await self._session.scalars(

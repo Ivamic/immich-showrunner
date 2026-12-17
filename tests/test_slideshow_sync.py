@@ -838,3 +838,162 @@ async def test_an_album_of_photos_gets_pictures_from_its_photos(
     photos = {str(p["id"]) for p in immich.photos[album_id(1)]}
     assert {str(frame.asset_id) for frame in frames} <= photos
     assert (out / "Holidays [imm-00000001]" / "folder.jpg").read_bytes().startswith(b"ART ")
+
+
+class CountingSlideshow(FakeSlideshow):
+    """Looks at photos as FakeSlideshow does, a second of its clock each: `budget` photos a pass."""
+
+    def __init__(self, budget: float) -> None:
+        super().__init__(budget=budget)
+        self.now = 0.0
+        self.clock = lambda: self.now
+
+    async def look(self, asset_id: UUID, content: bytes, models: Any) -> Any:
+        self.now += 1.0
+        return await super().look(asset_id, content, models)
+
+
+def add_photos(immich: FakeImmich, album: UUID, first: int, year: int, count: int) -> None:
+    for i in range(count):
+        when = datetime(year, 8, 1, 9) + timedelta(minutes=30 * i)
+        immich.add_photo(album, first + i, f"{when:%Y-%m-%dT%H:%M:%S}", jpeg(scene(seed=first + i)))
+
+
+@pytest.mark.anyio
+async def test_a_year_waits_for_its_photos_and_the_slideshow_drawn_before_stays(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    await one_pass(immich, session, out, FakeSpecials(data))
+    before = specials_in(out)
+    album = next(iter(immich.albums))
+    add_photos(immich, album, 200, 2023, 3)
+    immich.touch(album, "2026-02-01T00:00:00.000Z")
+    waiting = FakeSpecials(data)
+    report = await one_pass(immich, session, out, waiting, slideshow=CountingSlideshow(1))
+    assert waiting.made == [], "two of its new photos are still to be looked at"
+    assert specials_in(out) == before, "the slideshow drawn before stays"
+    assert report.slideshows_waiting == 1
+    (planned,) = (await Registry(session).album_slideshows())[album].planned
+    assert planned["waiting"] == "photos" and planned["report"]["not_looked"] == 2
+    ready = FakeSpecials(data)
+    await one_pass(immich, session, out, ready, slideshow=CountingSlideshow(10))
+    assert ready.made == ["2023-0"] and len(ready.clips[0].photos) > 7
+
+
+@pytest.mark.anyio
+async def test_the_year_nearest_ready_is_looked_at_first(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = FakeImmich()
+    album = immich.add_album(1, "Holidays")
+    add_photos(immich, album, 10, 2023, 9)
+    add_photos(immich, album, 30, 2024, 6)
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    first = FakeSpecials(data)
+    await one_pass(immich, session, out, first, slideshow=CountingSlideshow(6))
+    assert first.made == ["2024-0"], "its six photos before the nine of 2023"
+    second = FakeSpecials(data)
+    await one_pass(immich, session, out, second, slideshow=CountingSlideshow(6))
+    assert second.made == [], "three of 2023 left"
+    third = FakeSpecials(data)
+    await one_pass(immich, session, out, third, slideshow=CountingSlideshow(6))
+    assert third.made == ["2023-0"]
+
+
+@pytest.mark.anyio
+async def test_new_slideshows_come_first_then_changed_albums_then_new_rules(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    immich = FakeImmich()
+    old = immich.add_album(1, "Old")
+    add_photos(immich, old, 10, 2024, 7)
+    chosen = immich.add_album(2, "Chosen")
+    add_photos(immich, chosen, 30, 2021, 7)
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    await one_pass(immich, session, out, FakeSpecials(data))
+    # New rules for every slideshow; the choices of one album changed on the page; a new album.
+    monkeypatch.setattr("showrunner.slideshow.plan.PLAN_VERSION", 99)
+    registry = Registry(session)
+    await registry.save_album_slideshow(chosen, cull=False, prompt=True)
+    await registry.commit()
+    new = immich.add_album(3, "New")
+    add_photos(immich, new, 50, 2019, 7)
+    again = FakeSpecials(data)
+    await one_pass(immich, session, out, again, full=True)
+    years = [clip.year for clip in again.clips]
+    assert years == [2019, 2021, 2024], "new, then changed on the page, then only new rules"
+    assert not (await Registry(session).album_slideshows())[chosen].prompt, "settled"
+
+
+class SlowMusic(FakeSpecials):
+    async def music(self) -> list[Track]:
+        self.music_waiting = 3
+        return []
+
+
+@pytest.mark.anyio
+async def test_no_slideshow_is_drawn_while_the_music_is_looked_at(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    slow = SlowMusic(data)
+    report = await one_pass(immich, session, out, slow)
+    assert slow.made == [] and specials_in(out) == {}
+    assert report.music_waiting == 3 and report.slideshows_waiting == 1
+    (planned,) = (await Registry(session).album_slideshows())[album_id(1)].planned
+    assert planned["waiting"] == "music"
+    later = FakeSpecials(data)
+    await one_pass(immich, session, out, later)
+    assert later.made == ["2023-0"]
+
+
+@pytest.mark.anyio
+async def test_the_music_is_looked_at_as_long_as_its_time_allows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import showrunner.sync.specials as specials_module
+    from showrunner.slideshow.music import MusicAnalysis
+
+    pieces = [SimpleNamespace(id=f"piece-{n}", path=tmp_path / f"{n}.mp3") for n in range(5)]
+    looked: list[Any] = []
+
+    async def nothing(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(specials_module, "ensure_set", nothing)
+    monkeypatch.setattr(specials_module, "ensure", nothing)
+    monkeypatch.setattr(specials_module, "set_pieces", lambda _: pieces)
+    monkeypatch.setattr(specials_module, "own_pieces", lambda _: [])
+    monkeypatch.setattr(specials_module, "forget_others", lambda *_: None)
+    monkeypatch.setattr(specials_module, "pending", lambda p, *_: [x for x in p if x not in looked])
+    monkeypatch.setattr(specials_module, "remember", lambda piece, *_: looked.append(piece))
+    monkeypatch.setattr(specials_module, "tracks", lambda *_: [])
+    monkeypatch.setattr(MusicAnalysis, "from_dict", staticmethod(lambda _: object()))
+    now = [0.0]
+
+    class Worker:
+        async def run(self, *_: Any) -> dict[str, Any]:
+            now[0] += 100.0
+            return {}
+
+    context = SpecialsContext(
+        data_dir=tmp_path,
+        full=True,
+        styles=["film"],
+        music_budget_seconds=250.0,
+        worker=Worker(),  # type: ignore[arg-type]
+        clock=lambda: now[0],
+    )
+    await context.music()
+    assert looked == pieces[:3] and context.music_waiting == 2
+    await context.music()
+    assert looked == pieces and context.music_waiting == 0

@@ -69,6 +69,7 @@ class State:
     # Slideshows drawn by the last pass and left for the next ones.
     slideshows_drawn: int = 0
     slideshows_waiting: int = 0
+    music_waiting: int = 0
     foreign: list[Foreign] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     # A pass asked for from the page; `force` carries out a held mass removal.
@@ -111,6 +112,7 @@ class State:
         # A slideshow drawn once counts once, though every output folder gets it.
         self.slideshows_drawn = max((r.slideshows_drawn for r in reports), default=0)
         self.slideshows_waiting = max((r.slideshows_waiting for r in reports), default=0)
+        self.music_waiting = max((r.music_waiting for r in reports), default=0)
         self.foreign = [Foreign(str(o.action.path), o.detail) for r in reports for o in r.foreign][
             :MAX_LISTED
         ]

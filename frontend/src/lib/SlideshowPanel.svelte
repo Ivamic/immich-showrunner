@@ -297,6 +297,10 @@
 							</a>
 							{#if slideshow.state === 'drawn'}
 								<StatusBadge tone="success" dot>{m.album_slideshow_state_drawn()}</StatusBadge>
+							{:else if slideshow.waits_for === 'photos'}
+								<StatusBadge tone="neutral">{m.album_slideshow_state_photos()}</StatusBadge>
+							{:else if slideshow.waits_for === 'music'}
+								<StatusBadge tone="neutral">{m.album_slideshow_state_music()}</StatusBadge>
 							{:else if slideshow.state === 'older'}
 								<StatusBadge tone="info" live>{m.album_slideshow_state_older()}</StatusBadge>
 							{:else}

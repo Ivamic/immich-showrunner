@@ -129,6 +129,10 @@
 					})}
 				</dd>
 			{/if}
+			{#if status.music_waiting}
+				<dt>{m.status_music_label()}</dt>
+				<dd>{m.status_music_waiting({ count: String(status.music_waiting) })}</dd>
+			{/if}
 		</dl>
 		<p class="hint">
 			{m.status_interval({ minutes: String(Math.round(status.sync_interval_seconds / 60)) })}

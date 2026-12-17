@@ -120,6 +120,9 @@ class Special:
     """The cut list (`showrunner.slideshow.plan.Clip`), to draw it from."""
     style_id: str = ""
     """The style of the album: its title and credits are drawn in it."""
+    waiting: str = ""
+    """Why it is not drawn yet though planned (D-142): "photos" (some of its time are still to
+    be looked at), "music" (the music is still to be looked at); empty when it may be drawn."""
 
     @property
     def key(self) -> str:

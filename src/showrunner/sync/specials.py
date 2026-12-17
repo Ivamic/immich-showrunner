@@ -73,6 +73,11 @@ class SpecialsContext:
     """Where the photos were taken, under the title; an album may say otherwise."""
     threads: int = 2
     budget_seconds: float = 600.0
+    music_budget_seconds: float = 240.0
+    """Time a pass may spend looking at music; the rest is looked at in the next passes, and
+    no slideshow is drawn until all of it is (D-142)."""
+    music_waiting: int = 0
+    """Pieces still to look at after `music`."""
     schedule: list[int] | None = None
     """The hours slideshows are begun in (D-114); None: at any hour."""
     worker: ArtworkWorker = field(default_factory=render_worker)
@@ -90,7 +95,8 @@ class SpecialsContext:
     async def music(self) -> list[Track]:
         """The music slideshows may use: the set (downloaded when missing) and the user's own,
         each looked at once; again when the model for the beats comes (downloaded when missing,
-        the classic way without it)."""
+        the classic way without it). As much as `music_budget_seconds` allows: the pieces left
+        are counted in `music_waiting`."""
         await ensure_set(self.data_dir)
         pieces = set_pieces(self.data_dir) + own_pieces(self.data_dir)
         cache = self.data_dir / "music" / ".analysis"
@@ -98,7 +104,14 @@ class SpecialsContext:
         model = await ensure(BEAT_THIS, self.data_dir)
         filterbank = await ensure(BEAT_THIS_MELS, self.data_dir)
         beat_model = (BEAT_THIS.id, str(model), str(filterbank)) if model and filterbank else None
-        for piece in pending(pieces, cache, beat_model[0] if beat_model else ""):
+        left = pending(pieces, cache, beat_model[0] if beat_model else "")
+        started = self.clock()
+        self.music_waiting = 0
+        for index, piece in enumerate(left):
+            if self.clock() - started >= self.music_budget_seconds:
+                self.music_waiting = len(left) - index
+                log.info("slideshows: %d pieces of music wait to be looked at", self.music_waiting)
+                break
             try:
                 data = await self.worker.run(music_task, str(piece.path), beat_model)
                 found = MusicAnalysis.from_dict(data)
@@ -273,12 +286,24 @@ async def plan_specials(
         )
         clips = music_in_turn(clips, pieces)
         specials = specials_of(show, clips, style)
-        looked = {p.asset_id for p in inputs}
+        # A slideshow waits for the photos of its time still to be looked at (D-142).
+        unfinished = photos.unfinished.get(show.album_id, set())
         waiting: dict[int, int] = {}
         for asset in assets:
-            if asset.id not in looked:
+            if asset.id in unfinished:
                 year = WHOLE_ALBUM if whole else asset.local_date_time.year
                 waiting[year] = waiting.get(year, 0) + 1
+        specials = tuple(
+            replace(
+                s,
+                waiting="music"
+                if context.music_waiting
+                else "photos"
+                if waiting.get(s.year)
+                else "",
+            )
+            for s in specials
+        )
         await registry.save_album_slideshow(
             show.album_id,
             auto_mood=auto,
@@ -328,9 +353,11 @@ def music_in_turn(clips: Sequence[Clip], pieces: Sequence[Track]) -> list[Clip]:
 
 def summary(special: Special, not_looked: int = 0) -> dict[str, object]:
     """What the page shows of a slideshow planned in this pass, with why photos were left out;
-    `not_looked`: photos of its year not looked at yet (they wait for later passes)."""
+    `not_looked`: photos of its year still to be looked at (they wait for later passes), and
+    what the slideshow waits for before it is drawn."""
     clip: Clip = special.clip
     return {
+        "waiting": special.waiting,
         "report": {**clip.report, "not_looked": not_looked},
         "year": special.year,
         "part": special.part,

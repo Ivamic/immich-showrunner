@@ -123,8 +123,11 @@ class PhotoReport:
     without_embedding: int = 0
     without_horizon: int = 0
     without_vector: int = 0
-    # Albums with photos still to look at, and how many.
+    # Albums with photos still to look at, and how many: not looked at, or lacking what a model
+    # there tells (D-142).
     waiting: dict[UUID, int] = field(default_factory=dict)
+    # Those photos of each album: a slideshow of their time waits for them (D-142).
+    unfinished: dict[UUID, set[UUID]] = field(default_factory=dict)
     # The photos of each album read, as Immich gave them.
     photos: dict[UUID, list[Asset]] = field(default_factory=dict)
 
@@ -155,8 +158,10 @@ async def look_at_photos(
     context: SlideshowContext,
 ) -> PhotoReport:
     """Look at the photos of `albums` that have no look of this version for their checksum, or lack
-    what a model tells (embedding, how they are turned, vector) while the model is there. Raises
-    ImmichError when an album can not be listed (the pass stops, as for videos)."""
+    what a model tells (embedding, how they are turned, vector) while the model is there; the
+    years with the fewest such photos first, so that their slideshows are ready one after
+    another rather than all at the end (D-142). Raises ImmichError when an album can not be
+    listed (the pass stops, as for videos)."""
     report = PhotoReport()
     photos = report.photos
     for album in albums:
@@ -167,28 +172,45 @@ async def look_at_photos(
     clip = _Model(context.model)
     geocalib = _Model(context.horizon_model)
     siglip = _Model(context.vector_model)
+    # What each photo needs: all of it (None) or what the models there tell of it.
+    work: dict[tuple[UUID, int], list[tuple[Album, Asset, LookModels | None]]] = {}
+    order: list[tuple[UUID, int]] = []
+    for album in albums:
+        for photo in photos[album.id]:
+            row = rows.get(photo.id)
+            had = row if row is not None and _fresh(row, photo_key(photo), version) else None
+            need: LookModels | None = None
+            if had is not None:
+                if had.failed:
+                    continue
+                need = await _missing(had, clip, geocalib, siglip)
+                if need.empty:
+                    continue  # nothing is missing, or only what a model not there tells
+            key = (album.id, photo.local_date_time.year)
+            if key not in work:
+                order.append(key)
+            work.setdefault(key, []).append((album, photo, need))
+    order.sort(key=lambda key: (len(work[key]), -key[1]))
     started = context.clock()
     done: set[UUID] = set()
     stopped = False
-    for album in albums:
-        for photo in photos[album.id]:
+
+    def unfinished(album: Album, photo: Asset) -> None:
+        report.waiting[album.id] = report.waiting.get(album.id, 0) + 1
+        report.unfinished.setdefault(album.id, set()).add(photo.id)
+
+    for key in order:
+        for album, photo, need in work[key]:
             row = rows.get(photo.id)
             checksum = photo_key(photo)
             if photo.id in done:
                 continue
-            had = row if row is not None and _fresh(row, checksum, version) else None
-            fresh = had is not None
-            if had is not None:
-                if had.failed:
-                    continue
-                models = await _missing(had, clip, geocalib, siglip)
-                if models.empty:
-                    continue  # nothing is missing, or only what a model not there tells
+            had = row if need is not None else None
             if stopped or context.clock() - started >= context.budget_seconds:
                 stopped = True
-                if not fresh:
-                    report.waiting[album.id] = report.waiting.get(album.id, 0) + 1
+                unfinished(album, photo)
                 continue
+            models = need if need is not None else LookModels()
             if had is None:
                 models = LookModels(await clip.get(), await geocalib.get(), await siglip.get())
             try:
@@ -199,8 +221,7 @@ async def look_at_photos(
                     # Not the photo's fault: it is tried again on the next pass.
                     log.warning("photos: Immich could not give a photo, the rest waits: %s", exc)
                     stopped = True
-                    if not fresh:
-                        report.waiting[album.id] = report.waiting.get(album.id, 0) + 1
+                    unfinished(album, photo)
                     continue
                 log.warning("photo %s could not be read for slideshows: %s", photo.id, exc)
                 looked = None

@@ -83,6 +83,8 @@ class SyncReport:
     slideshows_drawn: int = 0
     slideshows_waiting: int = 0
     slideshows_failed: list[str] = field(default_factory=list)
+    # Pieces of music still to be looked at: no slideshow is drawn until they are (D-142).
+    music_waiting: int = 0
     # Albums whose slideshow was drawn again and replaced (in the folder of slideshows).
     renewed_albums: set[UUID] = field(default_factory=set)
     # People of the albums read in this pass: name as written for the media server -> Immich id.
@@ -140,6 +142,8 @@ class ImmichView:
     hidden: set[UUID] = field(default_factory=set)
     folders: dict[UUID, str] = field(default_factory=dict)
     read: list[Album] = field(default_factory=list)
+    changed: set[UUID] = field(default_factory=set)
+    """Albums read that changed in Immich since they were last written (or are new)."""
     skipped: list[tuple[str, Skipped]] = field(default_factory=list)
     people: dict[str, UUID] = field(default_factory=dict)
     artwork: ArtworkPlan = field(default_factory=ArtworkPlan)
@@ -172,6 +176,8 @@ async def read_immich(
             view.untouched.add(album.id)
             view.folders[album.id] = row.folder_name
             continue
+        if row is None or not _unchanged(album, row.album_updated_at, row.assets_modified_at):
+            view.changed.add(album.id)
         if row is None and record_shows:
             row = await registry.add_show(album.id, album.album_name)
         folder = (
@@ -305,6 +311,7 @@ async def finish_pass(view: ImmichView, registry: Registry, reports: Sequence[Sy
                 await registry.set_stamps(
                     album.id, album.updated_at, album.last_modified_asset_timestamp
                 )
+        await registry.settle_prompts([a.id for a in view.read if a.id not in failed])
     await registry.commit()
 
 
@@ -409,6 +416,9 @@ async def sync_outputs(
         if output.target.name == SLIDESHOWS:
             ready = frozenset(e.path for e in await registry.entries(SLIDESHOWS))
             renewed |= report.renewed_albums
+    if specials is not None:
+        for report in reports:
+            report.music_waiting = specials.music_waiting
     if writes:
         await _draw_held(
             immich,
@@ -575,17 +585,35 @@ async def _draw_held(
     specials: SpecialsContext | None,
     on_slideshow: SlideshowWritten | None,
 ) -> None:
-    """Draw the slideshows the outputs hold back, the newest years first, as long as the time of
-    the pass allows, and write each to every output as soon as it is drawn (the folder of
-    slideshows first, then the links to it). One not drawn is left for the next pass with its
-    NFO, and its album is not stamped; the slideshow drawn before stays meanwhile (D-101)."""
+    """Draw the slideshows the outputs hold back, as long as the time of the pass allows, and
+    write each to every output as soon as it is drawn (the folder of slideshows first, then the
+    links to it). Those not there yet first, then those drawn again for what changed in their
+    album (in Immich or on the page), then those drawn again only for new rules; in each, the
+    newest years first and the parts of a year in their order (D-142). One that waits for its
+    photos or the music, or is not drawn in time, is left for the next pass with its NFO, and
+    its album is not stamped; the slideshow drawn before stays meanwhile (D-101)."""
+    prompt = {a for a, c in (await registry.album_slideshows()).items() if c.prompt}
     wanted: dict[str, tuple[Special, UUID]] = {}
+    rank: dict[str, int] = {}
     for _, _, held in outputs:
         for action in held.actions:
             desired = action.desired
             if action.kind is FileKind.VIDEO and desired is not None and desired.video is not None:
-                wanted.setdefault(desired.video.version, (desired.video.special, desired.album_id))
-    order = sorted(wanted.values(), key=lambda pair: -pair[0].year)
+                version = desired.video.version
+                wanted.setdefault(version, (desired.video.special, desired.album_id))
+                album = desired.album_id
+                level = (
+                    0
+                    if action.type is ActionType.CREATE
+                    else 1
+                    if album in view.changed or album in prompt
+                    else 2
+                )
+                rank[version] = min(rank.get(version, level), level)
+    order = sorted(
+        (pair for pair in wanted.values() if not pair[0].waiting),
+        key=lambda pair: (rank[pair[0].version], -pair[0].year, pair[0].part),
+    )
     for position, (special, album_id) in enumerate(order):
         if specials is None or not (specials.drawn(special.version) or specials.may_begin()):
             continue
