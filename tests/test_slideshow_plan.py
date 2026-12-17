@@ -21,14 +21,27 @@ from showrunner.slideshow.content import prompts, shares
 from showrunner.slideshow.photos import PhotoLook
 from showrunner.slideshow.plan import (
     ASPECT,
+    CALM_SECONDS,
+    DISSOLVE_MAX,
+    DISSOLVE_MIN,
+    FAR_APART,
+    MEANING,
     NO_MUSIC_SECONDS,
+    PAN_TRAVEL,
+    PHOTO_SECONDS,
+    REACH,
     Clip,
     Layout,
     Piece,
     PlanPhoto,
     Transition,
+    _dissolve,
+    _redated,
+    _regroup,
+    apart,
     camera,
     holds,
+    pace_of,
     places,
     plan_album,
     scenes,
@@ -231,6 +244,41 @@ def test_the_files_of_one_shot_are_one_photo() -> None:
     (clip,) = plan_album(ALBUM, "Trip", files + others)
     shown = [i for i in (asset_id(1), asset_id(2), asset_id(3)) if i in clip.photos]
     assert shown == [asset_id(2)], "the best of the shot"
+
+
+def test_an_edit_saved_at_another_time_is_one_shot_shown_at_its_time() -> None:
+    v = siglip(11)
+    original = shot(1, timedelta(0), "IMG_5727.JPG", v, score=0.5)
+    edit = shot(2, timedelta(days=13, hours=9), "IMG_5727.JPG", alike(v, 0.93, 12), score=0.9)
+    others = day(10, 6, start_minutes=1)
+    (clip,) = plan_album(ALBUM, "Trip", [original, edit, *others])
+    assert asset_id(2) in clip.photos and asset_id(1) not in clip.photos, "the better file"
+    order = [s.asset_id for s in clip.shots if s.kind == "photo"]
+    assert order.index(asset_id(2)) < order.index(asset_id(11)), "at the time it was taken"
+    assert clip.last == others[-1].taken
+
+
+@pytest.mark.parametrize("hours", [-2, 2, 24 * 40])
+def test_a_copy_in_another_time_zone_is_one_shot(hours: int) -> None:
+    v = siglip(13)
+    files = [
+        shot(1, timedelta(hours=100), "IMG_8515.JPG", v),
+        shot(2, timedelta(hours=100 + hours), "IMG_8515.JPG", alike(v, 0.999, 14)),
+    ]
+    (clip,) = plan_album(ALBUM, "Trip", files + day(10, 6, start_minutes=1))
+    assert sum(1 for i in (asset_id(1), asset_id(2)) if i in clip.photos) == 1
+
+
+def test_files_with_one_number_at_other_times_stay_apart_unless_very_alike() -> None:
+    v = siglip(15)
+    files = [
+        shot(1, timedelta(0), "IMG_0042.JPG", v),
+        shot(2, timedelta(days=400), "IMG_0042.JPG", alike(v, 0.85, 16)),  # the counter came round
+        shot(3, timedelta(0), "IMG_20190708_173320.jpg", siglip(17)),
+        shot(4, timedelta(minutes=47), "IMG_20190708_182037.jpg", alike(siglip(17), 0.95, 18)),
+    ]
+    dated = {p.asset_id: p.taken for p in _redated(files)}
+    assert dated == {p.asset_id: p.taken for p in files}, "another photo; a date is no number"
 
 
 def test_a_stitched_panorama_stands_for_its_shot() -> None:
@@ -518,6 +566,98 @@ def test_alike_photos_dissolve_longer() -> None:
     assert a.shots[2].transition_seconds > b.shots[2].transition_seconds
 
 
+def painted(p: PlanPhoto, level: int) -> PlanPhoto:
+    """The photo as a picture all of one light."""
+    frame = replace(p.look.frame, signature=(level,) * (12 * 12 * 3))
+    return replace(p, look=replace(p.look, frame=frame))
+
+
+def test_a_dissolve_is_short_between_shapes_and_between_lights() -> None:
+    base = vector(7)
+    lying, standing = photo(1, 0, embedding=base), photo(2, 1, embedding=base, size=(960, 1280))
+    assert _dissolve(lying, replace(lying, asset_id=asset_id(3))) == DISSOLVE_MAX
+    assert _dissolve(lying, standing) == DISSOLVE_MIN
+    assert _dissolve(painted(lying, 20), painted(lying, 235)) == DISSOLVE_MIN
+    assert apart(painted(lying, 20), painted(lying, 235)) > FAR_APART > apart(lying, lying)
+
+
+def test_standing_and_lying_photos_of_a_scene_change_less_often() -> None:
+    shapes = "SLSLSLLSLS"
+    scene = [
+        photo(n, n, size=(960, 1280) if shape == "S" else (1280, 960))
+        for n, shape in enumerate(shapes, start=1)
+    ]
+    again = _regroup(scene)
+    assert sorted(p.asset_id for p in again) == sorted(p.asset_id for p in scene)
+    changes = sum(1 for a, b in itertools.pairwise(again) if (a.aspect < 1) != (b.aspect < 1))
+    assert changes <= 4 < 8
+    for place, p in enumerate(again):
+        assert abs(place - scene.index(p)) <= REACH, "never far from its time"
+
+
+def test_a_scene_of_one_shape_keeps_its_time() -> None:
+    scene = day(1, 9, step=1)
+    assert _regroup(scene) == scene
+
+
+def test_a_picture_far_apart_is_not_followed_by_one_like_the_picture_before() -> None:
+    dark, light = 20, 235
+    levels = [dark, light, dark, light, dark, light]
+    scene = [painted(photo(n, n), v) for n, v in enumerate(levels, start=1)]
+    again = [p.look.frame.signature[0] for p in _regroup(scene)]
+    flips = sum(1 for a, b, c in zip(again, again[1:], again[2:], strict=False) if a == c != b)
+    assert flips < 4
+
+
+def test_an_album_mostly_without_people_goes_at_a_calm_pace() -> None:
+    face = (Face((0.4, 0.2, 0.1, 0.1), 0.9),)
+    landscapes = [photo(n, n) for n in range(1, 9)] + [photo(9, 9, faces=face)]
+    people = [photo(n, n, faces=face) for n in range(1, 5)] + [photo(5, 5)]
+    assert pace_of(landscapes) == CALM_SECONDS > pace_of(people) == PHOTO_SECONDS
+    many = day(1, 90, step=1)
+    (quick,) = plan_album(ALBUM, "T", many)
+    (calm,) = plan_album(ALBUM, "T", many, pace=CALM_SECONDS)
+    assert len(calm.photos) < 0.75 * len(quick.photos)
+    stays = [s.seconds - s.transition_seconds for s in calm.shots if s.kind == "photo"]
+    assert sum(stays) / len(stays) > 5.0
+    assert Clip.from_dict(calm.to_dict()).pace == CALM_SECONDS
+    assert "pace" not in quick.to_dict(), "the cut list of most slideshows as it was"
+
+
+def test_without_culling_every_photo_is_shown_on_music_that_holds_it() -> None:
+    poor = [photo(n, 600 + n * 20, score=0.1) for n in range(1, 4)]
+    photos = day(10, 47, step=20) + poor
+    short, long = Piece("short", 100.0, 20), Piece("long", 300.0, 60)
+    (culled,) = plan_album(ALBUM, "T", photos, pieces=[short, long])
+    assert culled.piece == "short" and len(culled.photos) == 20
+    (every,) = plan_album(ALBUM, "T", photos, pieces=[short, long], cull=False)
+    assert every.piece == "long" and len(every.photos) == 50, "the poor ones too"
+    shorter = [Piece("a", 100.0, 20), Piece("b", 120.0, 24)]
+    clips = plan_album(ALBUM, "T", photos, pieces=shorter, cull=False)
+    assert sum(len(c.photos) for c in clips) == 50 and len(clips) == 3
+
+
+def test_by_meaning_alike_photos_come_together_and_close_shots_are_broken_up() -> None:
+    a, b = siglip(21), siglip(22)
+    face = (Face((0.3, 0.2, 0.4, 0.5), 0.9),)
+    photos = [
+        replace(
+            photo(n, n * 24 * 60, faces=face if n % 2 else ()),
+            vector=alike(a if n % 2 else b, 0.9, 100 + n),
+        )
+        for n in range(1, 15)
+    ]
+    (clip,) = plan_album(ALBUM, "T", photos, order=MEANING)
+    shots = [s for s in clip.shots if s.kind == "photo"]
+    assert sorted(str(s.asset_id) for s in shots) == sorted(str(p.asset_id) for p in photos)
+    assert [s.transition for s in shots[1:]] == [Transition.DISSOLVE] * (len(shots) - 1)
+    close = "".join("C" if int(str(s.asset_id)[-4:], 16) % 2 else "." for s in shots)
+    assert "CCCC" not in close, close
+    assert close.count("C.") + close.count(".C") <= 6, "alike together, broken up only by runs"
+    (in_time,) = plan_album(ALBUM, "T", photos)
+    assert [s.asset_id for s in in_time.shots if s.kind == "photo"] == [p.asset_id for p in photos]
+
+
 def test_without_credits_the_slideshow_ends_on_a_photo() -> None:
     (clip,) = plan_album(ALBUM, "Trip", day(1, 8), credits=False)
     assert clip.shots[-1].kind == "photo"
@@ -578,7 +718,30 @@ def test_a_standing_photo_is_shown_whole_and_a_panorama_travelled() -> None:
     layout, (start, end) = camera(panorama, 0)
     assert layout is Layout.PAN
     assert start[3] == end[3] == 1.0
-    assert sorted([start[0], end[0]]) == pytest.approx([0.0, 1.0 - start[2]])
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize("point", [(0.05, 0.5), (0.5, 0.5), (0.97, 0.4)])
+def test_a_panorama_is_travelled_along_a_part_around_the_eye_left_to_right(
+    point: tuple[float, float], seed: int
+) -> None:
+    panorama = photo(2, 0, size=(6000, 1500), point=point)
+    _, (start, end) = camera(panorama, seed, seed)
+    width = start[2]
+    assert start[2:] == end[2:] and inside(start, WHOLE) and inside(end, WHOLE)
+    assert end[0] - start[0] == pytest.approx(PAN_TRAVEL * width), "a part, left to right"
+    seen = [rect[0] <= point[0] <= rect[0] + width for rect in (start, end)]
+    assert any(seen), "what draws the eye is in view"
+    if 0.3 < point[0] < 0.7:
+        assert all(seen)
+
+
+def test_a_panorama_keeps_its_faces_in_view() -> None:
+    region = (0.62, 0.3, 0.1, 0.4)
+    panorama = photo(2, 0, size=(6000, 1500), point=(0.67, 0.5), region=region)
+    _, (start, end) = camera(panorama, 0)
+    assert start != end
+    assert inside(region, start) and inside(region, end)
 
 
 def test_the_cut_list_is_plain_data() -> None:

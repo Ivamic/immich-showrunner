@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The slideshows of a show (D-103): on or off for this album, the mood of the music, the
-     places under the title, other music, and the slideshows of its years with their state, a look at each one drawn and its
+     places under the title, the order of the photos, weak photos left out or not (D-141), other music, and the slideshows of its years with their state, a look at each one drawn and its
      file to save; the one being drawn now, and the ones drawn before, kept in the trash (D-105). -->
 <script lang="ts">
 	import {
@@ -13,6 +13,7 @@
 		trashedSlideshowUrl,
 		type AlbumSlideshow,
 		type Mood,
+		type PhotoOrder,
 		type Slideshow,
 		type SlideshowSettings,
 		type TrashedSlideshow
@@ -66,6 +67,8 @@
 		mood?: Mood | null;
 		places?: boolean | null;
 		level_horizon?: boolean;
+		order?: PhotoOrder;
+		cull?: boolean;
 		other_music?: boolean;
 	}) {
 		busy = true;
@@ -183,6 +186,27 @@
 						<option value="true">{m.album_slideshow_places_on()}</option>
 						<option value="false">{m.album_slideshow_places_off()}</option>
 					</select>
+				</label>
+				<label class="st-field order" title={m.album_slideshow_order_hint()}>
+					<span class="st-field__label">{m.album_slideshow_order()}</span>
+					<select
+						class="st-input st-input--select"
+						value={album.order}
+						disabled={busy}
+						onchange={(e) => change({ order: e.currentTarget.value as PhotoOrder })}
+					>
+						<option value="time">{m.album_slideshow_order_time()}</option>
+						<option value="meaning">{m.album_slideshow_order_meaning()}</option>
+					</select>
+				</label>
+				<label class="st-check" title={m.album_slideshow_cull_hint()}>
+					<input
+						type="checkbox"
+						checked={album.cull}
+						disabled={busy}
+						onchange={(e) => change({ cull: e.currentTarget.checked })}
+					/>
+					<span>{m.album_slideshow_cull()}</span>
 				</label>
 				<label class="st-check" title={m.album_slideshow_level_horizon_hint()}>
 					<input
@@ -358,7 +382,8 @@
 		flex-wrap: wrap;
 	}
 	.mood,
-	.places {
+	.places,
+	.order {
 		min-width: 16rem;
 	}
 	.hint {

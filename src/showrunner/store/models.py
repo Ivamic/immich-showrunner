@@ -257,6 +257,11 @@ class AlbumSlideshowRow(Base):
     places: Mapped[bool | None] = mapped_column(default=None)
     # Photos with a tilted horizon are turned level (D-134).
     level_horizon: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # The order of the photos: "time" or "meaning" (D-141).
+    photo_order: Mapped[str] = mapped_column(String(16), default="time", server_default="time")
+    # Poor photos left out and, with more than the music holds, the best chosen; off: every
+    # photo but near copies and junk is shown (an album chosen by hand, D-141).
+    cull: Mapped[bool] = mapped_column(default=True, server_default=true())
     # The mood its photos suggest and the slideshows of the last pass (for the page).
     auto_mood: Mapped[str | None] = mapped_column(String(16), default=None)
     planned: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")

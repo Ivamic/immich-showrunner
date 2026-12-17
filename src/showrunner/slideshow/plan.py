@@ -12,15 +12,20 @@ The rules (see D-091, D-097, D-106, D-107, D-108):
   seconds each, so that the last photo and the credits end with the piece; a stretch with fewer
   photos takes a shorter piece, or the shortest, ended early at a phrase (D-130);
 - the order is the time of taking; a scene ends with the day, after a pause of more than two
-  hours or a move of more than about 20 km;
+  hours or a move of more than about 20 km; within a scene a photo may move a place or two so
+  that standing and lying photos change less often, and a picture far apart in its light is not
+  followed by one like the picture before it (D-139);
 - screenshots, documents and receipts are left out; a series of near copies becomes its best
   photo; when more photos are left than the piece holds, each day gives a share by the square
   root of its photos (a day of a few gives them all), chosen by their worth and their places
   (D-136);
-- about four seconds a photo, longer for groups and panoramas, shorter in a busy scene;
+- about four seconds a photo (six in an album mostly without people, D-141), longer for groups
+  and panoramas, shorter in a busy scene;
 - the camera moves slowly towards the faces (or what draws the eye), zooming in and out in turn;
-  a standing photo is shown whole over a blurred copy of itself, a panorama is travelled along;
-- a dissolve within a scene, longer between photos alike; a fade through black between scenes."""
+  a standing photo is shown whole over a blurred copy of itself, a panorama is travelled along
+  a part of it, around what draws the eye, from left to right (D-139);
+- a dissolve within a scene, longer between photos alike, short between photos of another shape
+  or far apart in their light (D-139); a fade through black between scenes."""
 
 from __future__ import annotations
 
@@ -29,7 +34,7 @@ import json
 import math
 import re
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from itertools import pairwise
@@ -47,13 +52,15 @@ from showrunner.slideshow.photos import PhotoLook, distance
 from showrunner.slideshow.quality import score as worth_of
 from showrunner.slideshow.words import DEFAULT_LANGUAGE, months
 
-PLAN_VERSION = 7
+PLAN_VERSION = 8
 """Raised when the rules change, so that every slideshow is made again (2: a series is measured
 against its first photo, not the one before; 3: a share for each day, parts of whole days; 4: a
 milder likeness within a minute, never junk with a face, photos of a scene unlike each other;
 5: twenty minutes a season, shared among its days; a busy day may be cut at its pauses; 6: the
 date on a line of its own under the title, a part named by its months; 7: a slideshow for each
-150 photos, one piece of music each, its photos as many as the piece holds)."""
+150 photos, one piece of music each, its photos as many as the piece holds; 8: photos of a
+scene regrouped by their shape and light, short dissolves between shapes, a part of a panorama,
+copies under another date, a calm pace, every photo shown or an order by meaning on request)."""
 ASPECT = 16 / 9
 
 SCENE_GAP = timedelta(hours=2)
@@ -80,6 +87,10 @@ VERSION_SIMILARITY = 0.7
 """Photos of one shot (the same number of file, taken at the same time: RAW and JPEG, an edit, a
 crop, a stitched panorama) are one photo when at least this alike: two cameras that gave the same
 number in the same second are not one (D-135)."""
+EDIT_SIMILARITY = 0.9
+"""Files of one number taken at another time (an edit saved with the date of the edit, a copy
+with another time zone) are one shot when at least this alike: the time no longer vouches for
+them (D-140). A number that is a date (IMG_20190708_173320) is not the number of a shot."""
 PLACE_SIMILARITY = 0.8
 """Photos of a day this alike on average (SigLIP 2) are one place or theme: a beach, a street, a
 church (D-136)."""
@@ -113,6 +124,10 @@ MIN_PHOTOS = 6
 """A year with fewer photos gets no slideshow."""
 
 PHOTO_SECONDS = 4.0
+CALM_SECONDS = 6.0
+CALM_SHARE = 0.7
+"""An album with this share of its photos or more without a face (landscapes, nature) is shown
+at a calm pace: about CALM_SECONDS a photo instead of PHOTO_SECONDS (D-141)."""
 MIN_SECONDS, MAX_SECONDS = 3.0, 5.0
 BUSY_SCENE = 8
 TITLE_SECONDS = 3.5
@@ -130,9 +145,28 @@ STANDING_ZOOM = 1.06
 STANDING = 1.25
 """Photos narrower than this (width / height) are shown whole over a blurred copy."""
 PANORAMA = 2.2
+PAN_TRAVEL = 0.35
+"""How far the camera travels along a panorama, as a share of its frame: a part of it, slowly,
+not the whole of it (D-139)."""
 
 DISSOLVE_MIN, DISSOLVE_MAX = 0.6, 1.4
 FADE_BLACK_SECONDS = 1.0
+FAR_APART = 0.55
+"""Pictures this far apart in their light and colour (`apart`) are not dissolved into each other
+for long: the dissolve looks muddy. Measured on albums: alike pictures 0.1, a usual pair 0.3 to
+0.4, far apart 0.6 and more."""
+CONTRAST = 0.4
+"""A join between pictures this far apart in their light (`apart`) is a jolt to the eye:
+`_regroup` avoids it where it can, at half the cost of a change of shape (D-141)."""
+CLOSE = 0.04
+CLOSE_RUN = 3
+"""A photo whose faces cover this share of it is a close shot; in an order by meaning no more
+than CLOSE_RUN of them follow one another: the eye tires (D-141)."""
+TIME, MEANING = "time", "meaning"
+"""The order of the photos of a slideshow: the time of taking, or each next to the one most like
+it in meaning (an album with no story in time: nature, the best shots of the years; D-141)."""
+REACH = 2
+"""How many places a photo may move from its time within its scene (`_regroup`)."""
 
 
 class Layout(StrEnum):
@@ -309,6 +343,8 @@ class Clip:
     piece: str = field(default="", compare=False, repr=False)
     """The id of the piece of music it was planned for (`Piece`); empty without music. The music
     itself is in `music` once it is set to it."""
+    pace: float = PHOTO_SECONDS
+    """About how long a photo stays (`pace_of`): the changes on the music are laid for it."""
 
     @property
     def seconds(self) -> float:
@@ -326,6 +362,8 @@ class Clip:
             text["language"] = self.language
         if self.places:
             text["places"] = list(self.places)
+        if self.pace != PHOTO_SECONDS:
+            text["pace"] = self.pace
         return {
             "v": PLAN_VERSION,
             "album_id": str(self.album_id),
@@ -358,6 +396,7 @@ class Clip:
             music_credits=tuple(data.get("music_credits", [])),
             language=data.get("language", DEFAULT_LANGUAGE),
             places=tuple(data.get("places", [])),
+            pace=float(data.get("pace", PHOTO_SECONDS)),
         )
 
     @property
@@ -392,15 +431,24 @@ class Piece:
     photos: int | None = None
 
 
-def holds(seconds: float, credits: bool) -> int:
-    """How many photos a piece of `seconds` holds, at PHOTO_SECONDS each, after the title and
+def holds(seconds: float, credits: bool, pace: float = PHOTO_SECONDS) -> int:
+    """How many photos a piece of `seconds` holds, at `pace` seconds each, after the title and
     the credits."""
     room = seconds - TITLE_SECONDS - (CREDITS_SECONDS if credits else 0.0)
-    return max(1, int(room // PHOTO_SECONDS))
+    return max(1, int(room // pace))
 
 
-def _holds(piece: Piece, credits: bool) -> int:
-    return piece.photos if piece.photos else holds(piece.seconds, credits)
+def _holds(piece: Piece, credits: bool, pace: float = PHOTO_SECONDS) -> int:
+    return piece.photos if piece.photos else holds(piece.seconds, credits, pace)
+
+
+def pace_of(photos: Sequence[PlanPhoto]) -> float:
+    """How long a photo of these stays, about: CALM_SECONDS when CALM_SHARE of them or more show
+    no face (D-141), else PHOTO_SECONDS."""
+    if not photos:
+        return PHOTO_SECONDS
+    empty = sum(1 for p in photos if not p.look.frame.faces)
+    return CALM_SECONDS if empty >= CALM_SHARE * len(photos) else PHOTO_SECONDS
 
 
 def _rect(values: Sequence[float]) -> Rect:
@@ -422,14 +470,22 @@ def plan_album(
     places: bool = False,
     level: bool = False,
     pieces: Sequence[Piece] = (),
+    pace: float = PHOTO_SECONDS,
+    cull: bool = True,
+    order: str = TIME,
 ) -> list[Clip]:
     """The slideshows of an album: one per year (or several for a long year), oldest first;
     `whole` (an album that is one season): its years together, as the year WHOLE_ALBUM;
     `places`: the title of each names where its photos were taken; `level`: photos with a tilted
     horizon are turned level (D-134); `pieces`: the music in the order the album uses it, each
-    slideshow planned for the next that suits it (`_piece`); none, NO_MUSIC_SECONDS each."""
+    slideshow planned for the next that suits it (`_piece`); none, NO_MUSIC_SECONDS each; `pace`:
+    about how long a photo stays (`pace_of`); `cull`: poor photos left out and, when there are
+    more than the music holds, the best chosen; without it (an album chosen by hand) every photo
+    but near copies and junk is shown, on more or longer music (D-141); `order`: TIME or
+    MEANING."""
     clips: list[Clip] = []
     turn = 0
+    photos = _redated(photos)
     by_year: dict[int, list[PlanPhoto]] = {}
     for photo in sorted(photos, key=lambda p: (p.taken, str(p.asset_id))):
         by_year.setdefault(WHOLE_ALBUM if whole else photo.taken.year, []).append(photo)
@@ -441,27 +497,39 @@ def plan_album(
         for one_day in _days(every):
             day_scenes = scenes(one_day)
             cut += day_scenes
-            kept = [_keep(scene, fates, groups) for scene in day_scenes]
+            kept = [_keep(scene, fates, groups, cull=cull) for scene in day_scenes]
             kept_days.append([scene for scene in kept if scene])
         kept_days = [d for d in kept_days if d]
         count = sum(len(scene) for d in kept_days for scene in d)
         if count < MIN_PHOTOS:
             continue
-        worth = _worth([p for d in kept_days for scene in d for p in scene])
+        worth = _worth([p for d in kept_days for scene in d for p in scene]) if cull else None
         parts: list[Timed] = []
         planned: list[str] = []
-        for stretch in _stretches(kept_days, math.ceil(count / CLIP_PHOTOS)):
+        stretches = math.ceil(count / CLIP_PHOTOS)
+        if not cull:
+            # Every photo shown: as many slideshows as the longest music needs to hold them.
+            longest = max(
+                (_holds(p, credits, pace) for p in pieces),
+                default=holds(NO_MUSIC_SECONDS, credits, pace),
+            )
+            stretches = max(stretches, math.ceil(count / longest))
+        for stretch in _stretches(kept_days, stretches):
             sizes = [sum(len(s) for s in d) for d in stretch]
-            piece, turn = _piece(pieces, turn, sum(sizes), credits)
-            shares = _shares(sizes, _holds(piece, credits))
+            piece, turn = _piece(pieces, turn, sum(sizes), credits, pace, every=not cull)
+            shares = _shares(sizes, _holds(piece, credits, pace))
             chosen_days = [
                 _choose(d, share, fates, worth) if worth is not None else _pick(d, share, fates)
                 for d, share in zip(stretch, shares, strict=True)
             ]
+            ordered = (
+                [_by_meaning([p for d in chosen_days for scene in d for p in scene])]
+                if order == MEANING
+                else [_regroup(scene) for d in chosen_days for scene in d]
+            )
             timed = [
-                [(p, _seconds(p, len(scene), seed)) for p in scene]
-                for d in chosen_days
-                for scene in d
+                [(p, _seconds(p, len(scene) if order == TIME else 0, seed, pace)) for p in scene]
+                for scene in ordered
             ]
             # Changes set in advance give each photo its place: no need to fill.
             parts.append(timed if piece.photos else _fill(timed, piece.seconds, credits))
@@ -492,19 +560,39 @@ def plan_album(
                     report=_report(span, shown, fates, sum(1 for s in cut if s[0] in span)),
                     trace=_trace(span, shown, fates, groups, cut),
                     piece=planned[index - 1],
+                    pace=pace,
                 )
             )
     return clips
 
 
-def _piece(pieces: Sequence[Piece], turn: int, photos: int, credits: bool) -> tuple[Piece, int]:
+def _piece(
+    pieces: Sequence[Piece],
+    turn: int,
+    photos: int,
+    credits: bool,
+    pace: float = PHOTO_SECONDS,
+    *,
+    every: bool = False,
+) -> tuple[Piece, int]:
     """The piece for a slideshow of at most `photos` photos, from piece `turn` on, and where the
     next slideshow goes on from: the next piece when the photos fill it; else the longest the
-    photos fill; else the shortest, which ends early (D-130). Without music, NO_MUSIC_SECONDS."""
+    photos fill; else the shortest, which ends early (D-130). With `every` (every photo is to
+    be shown): the next piece when it holds them all; else the shortest that does, ending early;
+    else the longest. Without music, NO_MUSIC_SECONDS."""
     if not pieces:
         return Piece("", NO_MUSIC_SECONDS), turn
     order = [(turn + i) % len(pieces) for i in range(len(pieces))]
-    filled = [i for i in order if _holds(pieces[i], credits) <= photos]
+    if every:
+        room = [i for i in order if _holds(pieces[i], credits, pace) >= photos]
+        if room and room[0] == order[0]:
+            chosen = order[0]
+        elif room:
+            chosen = min(room, key=lambda i: (pieces[i].seconds, order.index(i)))
+        else:
+            chosen = max(order, key=lambda i: (_holds(pieces[i], credits, pace), -order.index(i)))
+        return pieces[chosen], (chosen + 1) % len(pieces)
+    filled = [i for i in order if _holds(pieces[i], credits, pace) <= photos]
     if filled and filled[0] == order[0]:
         chosen = order[0]
     elif filled:
@@ -858,11 +946,13 @@ def _keep(
     scene: Sequence[PlanPhoto],
     fates: dict[UUID, str] | None = None,
     groups: dict[UUID, UUID] | None = None,
+    *,
+    cull: bool = True,
 ) -> list[PlanPhoto]:
     """The photos of a scene that may go into the slideshow, in the order of taking: without
     junk, near copies and (when there are better ones) poor photos. `fates` learns why each
     photo left out was left out: "junk", "series" or "poor"; `groups`, the photo each near copy
-    gave way to (and that photo itself)."""
+    gave way to (and that photo itself). Without `cull`, poor photos stay (D-141)."""
     fate = fates if fates is not None else {}
     group = groups if groups is not None else {}
     kept = []
@@ -886,7 +976,7 @@ def _keep(
             if p is not kept_one:
                 fate[p.asset_id] = "series"
     good = [p for p in kept if p.look.score >= POOR]
-    if len(good) >= 3:
+    if cull and len(good) >= 3:
         for p in kept:
             if p.look.score < POOR:
                 fate[p.asset_id] = "poor"
@@ -911,6 +1001,30 @@ def versions(photos: Sequence[PlanPhoto]) -> list[list[PlanPhoto]]:
         else:
             result.append([photo])
     return result
+
+
+def _redated(photos: Sequence[PlanPhoto]) -> list[PlanPhoto]:
+    """The photos, each file of a shot found at another time dated as the first file of its
+    shot: an edit saved weeks later, or a copy with another time zone, is then one shot with it
+    (`versions`), shown at the time it was taken (D-140)."""
+    first: dict[str, list[PlanPhoto]] = {}
+    dated: dict[UUID, datetime] = {}
+    for photo in sorted(photos, key=lambda p: (p.taken, str(p.asset_id))):
+        if not photo.shot or photo.vector is None or _DATE.search(photo.shot):
+            continue
+        for earlier in first.get(photo.shot, []):
+            if earlier.taken != photo.taken and float(
+                np.dot(earlier.vector, photo.vector)  # type: ignore[arg-type]
+            ) >= EDIT_SIMILARITY * _norms(earlier.vector, photo.vector):  # type: ignore[arg-type]
+                dated[photo.asset_id] = dated.get(earlier.asset_id, earlier.taken)
+                break
+        else:
+            first.setdefault(photo.shot, []).append(photo)
+    return [replace(p, taken=dated[p.asset_id]) if p.asset_id in dated else p for p in photos]
+
+
+_DATE = re.compile(r"(?<!\d)(19|20)\d{6}$")
+"""A number of file that is a date: phones name their photos by the day."""
 
 
 def _one_shot(a: PlanPhoto, b: PlanPhoto) -> bool:
@@ -972,8 +1086,8 @@ def _score(photo: PlanPhoto) -> float:
     return photo.look.score
 
 
-def _seconds(photo: PlanPhoto, scene_size: int, seed: int) -> float:
-    seconds = PHOTO_SECONDS
+def _seconds(photo: PlanPhoto, scene_size: int, seed: int, pace: float = PHOTO_SECONDS) -> float:
+    seconds = pace
     faces = len(photo.look.frame.faces)
     if faces >= 3:
         seconds += 0.5
@@ -983,7 +1097,8 @@ def _seconds(photo: PlanPhoto, scene_size: int, seed: int) -> float:
         seconds -= 0.5
     # A little unevenness, the same every time: a rhythm that is not mechanical.
     seconds += (_unit(photo.asset_id, seed, "t") - 0.5) * 0.5
-    return min(MAX_SECONDS, max(MIN_SECONDS, seconds))
+    span = pace / PHOTO_SECONDS
+    return min(MAX_SECONDS * span, max(MIN_SECONDS * span, seconds))
 
 
 def _unit(asset_id: UUID, seed: int, salt: str) -> float:
@@ -1151,12 +1266,140 @@ def _shots(
 
 
 def _dissolve(a: PlanPhoto, b: PlanPhoto) -> float:
+    """Longer between photos alike; the shortest between photos of another shape (a standing one
+    over its blurred copy after a lying one shows two frames through each other) or far apart in
+    their light (D-139)."""
+    if _shape(a) != _shape(b) or apart(a, b) > FAR_APART:
+        return DISSOLVE_MIN
     if a.embedding is not None and b.embedding is not None:
         alike = (similarity(a.embedding, b.embedding) - 0.6) / 0.35
     else:
         alike = (likeness(a.look.frame, b.look.frame) - 0.7) / 0.3
     alike = min(1.0, max(0.0, alike))
     return DISSOLVE_MIN + (DISSOLVE_MAX - DISSOLVE_MIN) * alike
+
+
+def _shape(photo: PlanPhoto) -> Layout:
+    """How the photo fills the screen: standing (over a blurred copy), lying or a panorama."""
+    if photo.aspect < STANDING:
+        return Layout.BLURRED
+    return Layout.PAN if photo.aspect >= PANORAMA else Layout.FILL
+
+
+def apart(a: PlanPhoto, b: PlanPhoto) -> float:
+    """How far apart two photos are as pictures: the layout of their light, their overall light
+    and colour. 0 the same; 0.6 and more far apart."""
+    x = np.asarray(a.look.frame.signature, np.float32).reshape(-1, 3) / 255
+    y = np.asarray(b.look.frame.signature, np.float32).reshape(-1, 3) / 255
+    lx, ly = x @ _LUMA, y @ _LUMA
+    layout = float(np.abs((lx - lx.mean()) - (ly - ly.mean())).mean())
+    light = abs(float(lx.mean() - ly.mean()))
+    colour = float(np.abs(x.mean(0) - y.mean(0)).mean())
+    return layout + light + colour
+
+
+_LUMA = np.array([0.299, 0.587, 0.114], np.float32)
+
+
+def _by_meaning(photos: list[PlanPhoto]) -> list[PlanPhoto]:
+    """The photos each next to the one most like it in meaning (D-141): an open path through
+    them by their SigLIP 2 vectors from the first taken (nearest next, then 2-opt), regrouped
+    for shape and light (`_regroup`), with no more than CLOSE_RUN close shots in a row. In the
+    order of taking when some have no vector."""
+    if len(photos) < 3 or any(p.vector is None for p in photos):
+        return photos
+    v = np.array([_unit_vector(p.vector) for p in photos])
+    cost = 1.0 - v @ v.T
+    order = [0]
+    left = set(range(1, len(photos)))
+    while left:
+        nearest = min(left, key=lambda j: (cost[order[-1], j], j))
+        order.append(nearest)
+        left.remove(nearest)
+    better = True
+    while better:
+        better = False
+        for i in range(1, len(order) - 1):
+            for k in range(i + 1, len(order)):
+                a, b, c = order[i - 1], order[i], order[k]
+                d = order[k + 1] if k + 1 < len(order) else None
+                before = cost[a, b] + (cost[c, d] if d is not None else 0.0)
+                after = cost[a, c] + (cost[b, d] if d is not None else 0.0)
+                if after < before - 1e-9:
+                    order[i : k + 1] = order[i : k + 1][::-1]
+                    better = True
+    return _apart_close(_regroup([photos[i] for i in order]))
+
+
+def _close(photo: PlanPhoto) -> bool:
+    return sum(f.area for f in photo.look.frame.faces) > CLOSE
+
+
+def _apart_close(photos: list[PlanPhoto]) -> list[PlanPhoto]:
+    """The photos with no more than CLOSE_RUN close shots in a row: the next photo that is not
+    one is brought forward to break a longer run."""
+    result = list(photos)
+    run = 0
+    for i in range(len(result)):
+        if not _close(result[i]):
+            run = 0
+            continue
+        run += 1
+        if run > CLOSE_RUN:
+            wide = next((k for k in range(i + 1, len(result)) if not _close(result[k])), None)
+            if wide is None:
+                break
+            result.insert(i, result.pop(wide))
+            run = 0
+    return result
+
+
+def _regroup(scene: list[PlanPhoto]) -> list[PlanPhoto]:
+    """The photos of a scene in their time, each moved by at most REACH places where that makes
+    standing and lying photos (and panoramas) change shape less often, leaves no picture far
+    apart in its light between two alike (D-139) and jolts the eye from light to dark less often
+    (D-141): the eye tires of a frame that keeps changing. Unchanged unless that is fewer such
+    joins."""
+    n = len(scene)
+    if n < 3:
+        return scene
+    shapes = [_shape(p) for p in scene]
+    distance = {
+        (i, j): apart(scene[i], scene[j])
+        for i in range(n)
+        for j in range(max(0, i - 2 * REACH - 2), min(n, i + 2 * REACH + 3))
+    }
+    far = {key: d > FAR_APART for key, d in distance.items()}
+
+    jolt = {key: d > CONTRAST for key, d in distance.items()}
+
+    def cost(order: list[int]) -> float:
+        changes = sum(1 for i, j in pairwise(order) if shapes[i] != shapes[j])
+        jolts = sum(1 for i, j in pairwise(order) if jolt[i, j])
+        back = sum(
+            1
+            for i, j, k in zip(order, order[1:], order[2:], strict=False)
+            if far[i, j] and far[j, k] and not far.get((i, k), True)
+        )
+        return changes + back + 0.5 * jolts
+
+    order = list(range(n))
+    best = cost(order)
+    better = True
+    while better:
+        better = False
+        for i in range(n):
+            for j in range(max(0, i - REACH), min(n, i + REACH + 1)):
+                if i == j:
+                    continue
+                moved = order[:i] + order[i + 1 :]
+                moved.insert(j, order[i])
+                if any(abs(place - index) > REACH for place, index in enumerate(moved)):
+                    continue
+                value = cost(moved)
+                if value < best:
+                    order, best, better = moved, value, True
+    return [scene[i] for i in order]
 
 
 # --- the camera ------------------------------------------------------------------------------
@@ -1196,11 +1439,15 @@ def camera(
         near = _around(point, 1 / STANDING_ZOOM, 1 / STANDING_ZOOM, region)
         return Layout.BLURRED, (whole, near) if zoom_in else (near, whole)
     if aspect >= PANORAMA:
+        # Along a part of it, around what draws the eye, the way the eye reads (D-139).
         width = min(1.0, ASPECT / aspect)
-        left: Rect = (0.0, 0.0, width, 1.0)
-        right: Rect = (1.0 - width, 0.0, width, 1.0)
-        forward = _unit(photo.asset_id, seed, "pan") < 0.5
-        return Layout.PAN, (left, right) if forward else (right, left)
+        if region is not None:  # the faces stay in view all along
+            return Layout.PAN, _glide(
+                _around(point, width, 1.0, region), region, forward=True, share=PAN_TRAVEL
+            )
+        travel = min(1.0 - width, PAN_TRAVEL * width)
+        x = min(max(point[0] - (width + travel) / 2, 0.0), 1.0 - width - travel)
+        return Layout.PAN, ((x, 0.0, width, 1.0), (x + travel, 0.0, width, 1.0))
     # The largest frame of 16:9 in the photo, and a smaller one around the point of interest.
     if aspect >= ASPECT:
         base_w, base_h = ASPECT / aspect, 1.0
@@ -1220,9 +1467,12 @@ def camera(
     return Layout.FILL, (wide, close) if zoom_in else (close, wide)
 
 
-def _glide(frame: Rect, region: Rect | None, *, forward: bool) -> tuple[Rect, Rect]:
-    """Two frames of the same size, apart along the longer free side of the photo, both holding
-    the region. The same frame twice when there is no room."""
+def _glide(
+    frame: Rect, region: Rect | None, *, forward: bool, share: float = GLIDE
+) -> tuple[Rect, Rect]:
+    """Two frames of the same size, `share` of a frame apart (or as far as there is room) along
+    the longer free side of the photo, both holding the region. The same frame twice when there
+    is no room."""
     x, y, w, h = frame
     rx, ry, rw, rh = region if region is not None else (x, y, w, h)
     # Along a side the region does not fit, it can not be held anyway: the whole side is free.
@@ -1232,12 +1482,12 @@ def _glide(frame: Rect, region: Rect | None, *, forward: bool) -> tuple[Rect, Re
     if room_x <= 1e-6 and room_y <= 1e-6:
         return frame, frame
     if room_x >= room_y:
-        travel = min(room_x, GLIDE * w)
+        travel = min(room_x, share * w)
         middle = min(max(x, lo_x + travel / 2), hi_x - travel / 2)
         a: Rect = (middle - travel / 2, y, w, h)
         b: Rect = (middle + travel / 2, y, w, h)
     else:
-        travel = min(room_y, GLIDE * h)
+        travel = min(room_y, share * h)
         middle = min(max(y, lo_y + travel / 2), hi_y - travel / 2)
         a = (x, middle - travel / 2, w, h)
         b = (x, middle + travel / 2, w, h)
@@ -1266,6 +1516,7 @@ __all__ = [
     "PlanPhoto",
     "Shot",
     "Transition",
+    "apart",
     "camera",
     "holds",
     "level_of",

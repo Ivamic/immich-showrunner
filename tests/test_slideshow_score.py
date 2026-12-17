@@ -17,7 +17,15 @@ from showrunner.artwork.quality import Quality
 from showrunner.artwork.select import FrameLook
 from showrunner.slideshow.music import MusicAnalysis
 from showrunner.slideshow.photos import PhotoLook
-from showrunner.slideshow.plan import Clip, Piece, PlanPhoto, Shot, Transition, plan_album
+from showrunner.slideshow.plan import (
+    CALM_SECONDS,
+    Clip,
+    Piece,
+    PlanPhoto,
+    Shot,
+    Transition,
+    plan_album,
+)
 from showrunner.slideshow.score import (
     ENDING_FADE,
     FADE_OUT,
@@ -505,6 +513,44 @@ def test_on_the_bars_a_slideshow_ends_with_its_piece(bpm: float) -> None:
     assert made.seconds == pytest.approx(piece.analysis.end - piece.analysis.start)
     assert on(cut_times(made)[:-1], bars)
     assert made.music[0].fade_out == ENDING_FADE
+
+
+@pytest.mark.parametrize("bpm", [51.7, 93.8, 111.1])
+def test_at_a_calm_pace_photos_stay_longer_and_still_end_with_the_piece(bpm: float) -> None:
+    piece = track(1, 180.0, bpm=bpm)
+    a = piece.analysis
+    quick, calm = photos_for(piece, True), photos_for(piece, True, CALM_SECONDS)
+    assert quick is not None and calm is not None and calm <= quick
+    items = [photo_of(n, (n - 1) // 10) for n in range(1, 61)]
+    (made,) = plan_album(
+        album_id(1), "Trip", items, pieces=[Piece(piece.id, a.end - a.start, calm)], pace=6.0
+    )
+    fitted = fit_to_music(made, piece)
+    assert fitted.seconds == pytest.approx(a.end - a.start)
+    _, bars = grid(piece)
+    cuts = cut_times(fitted)
+    assert on(cuts[:-1], bars)
+    stays = np.diff(cuts[:-1])
+    # Whole bars nearest six seconds: never the short photos of four, sometimes as many.
+    assert stays.mean() > 4.5 and stays.min() >= 0.625 * CALM_SECONDS * 0.9
+    if bpm > 100:
+        assert calm < 0.85 * quick
+
+
+def test_at_a_calm_pace_marked_changes_are_thinned() -> None:
+    a = analysis(120)
+    marks = tuple(a.start + 4.0 + 3.1 * k for k in range(36))
+    piece = Track("m", a, "m", "calm", rule=MARKED, cuts=marks)
+    quick, calm = photos_for(piece, True), photos_for(piece, True, CALM_SECONDS)
+    assert quick is not None and calm is not None and calm <= quick / 2 + 1
+    items = [photo_of(n, (n - 1) // 10) for n in range(1, 61)]
+    (made,) = plan_album(
+        album_id(1), "Trip", items, pieces=[Piece("m", a.end - a.start, calm)], pace=6.0
+    )
+    cuts = cut_times(fit_to_music(made, piece))
+    marked = np.array(marks) - a.start
+    assert on(cuts, marked)
+    assert np.diff(cuts[:-1]).min() > 5.0, "the last into the credits"
 
 
 def test_a_slideshow_never_runs_past_its_piece() -> None:

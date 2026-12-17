@@ -18,7 +18,8 @@ evenly, changing with a long soft dissolve (FREE_TRANSITION), so that no change 
 time. Where the music has no beats left, the photos keep the times of the cut list; where it has no
 first beats of bars left, a change goes to the beat nearest its time, as before. A slideshow is
 one piece (D-126): its changes are laid over the whole piece in advance (`bar_cuts`, as one long
-scene of photos of PHOTO_SECONDS), so that it is planned for as many photos as they leave room
+scene of photos of PHOTO_SECONDS, or CALM_SECONDS at a calm pace, D-141), so that it is planned
+for as many photos as they leave room
 for and its credits end with the piece, as a bar is seldom four seconds long; a slideshow too short
 for its piece ends at a phrase, the music fading out. A slideshow never runs past its piece: the
 photos that do not fit are left out. Every piece is brought to the same loudness
@@ -184,9 +185,9 @@ def rule_of(a: MusicAnalysis) -> str:
     return ON_BARS
 
 
-def bar_cuts(a: MusicAnalysis) -> list[float]:
+def bar_cuts(a: MusicAnalysis, pace: float = PHOTO_SECONDS) -> list[float]:
     """Where the photos change on the first beats of bars, in slideshow time: laid as for one
-    scene of photos of PHOTO_SECONDS from the title to the end of the piece, so that how many
+    scene of photos of `pace` seconds from the title to the end of the piece, so that how many
     photos the piece holds is known before they are chosen. Nothing for music without a beat to
     follow: its photos keep their times, made longer or shorter to end with it."""
     marks = _marks(a)
@@ -194,29 +195,47 @@ def bar_cuts(a: MusicAnalysis) -> list[float]:
         return []
     finish = a.end - a.start
     count = math.ceil(finish / (CUT_MIN * (1 - BAR_SLACK))) + 1
-    return [c for c in _lay(marks, [[PHOTO_SECONDS] * count]) if c <= finish]
+    return [c for c in _lay(marks, [[pace] * count], pace) if c <= finish]
 
 
-def _slots(track: Track, credits: bool) -> list[float] | None:
+def _slots(track: Track, credits: bool, pace: float = PHOTO_SECONDS) -> list[float] | None:
     """Where the photos of a piece change, in slideshow time, set in advance: the first into
     the first photo (after the title), the last into the credits (or a photo before the end
-    without them). None when the piece leaves room for fewer than two."""
+    without them). None when the piece leaves room for fewer than two. At a slower `pace` the
+    changes marked or between phrases are thinned (`_thin`), the bars laid for it."""
     a = track.analysis
     if track.rule == MARKED and track.cuts:
-        slots = [t - a.start for t in track.cuts]
+        slots = _thin([t - a.start for t in track.cuts], pace)
     elif track.rule == PHRASES:
-        slots = [t - a.start for t in phrase_cuts(a)]
+        slots = _thin([t - a.start for t in phrase_cuts(a)], pace)
     else:
-        slots = bar_cuts(a)
+        slots = bar_cuts(a, pace)
     finish = a.end - a.start
     last = finish - (CREDITS_MIN if credits else CUT_MIN)
     slots = [t for t in slots if TITLE_SECONDS - 1 <= t <= last]
     return slots if len(slots) >= 2 else None
 
 
-def photos_for(track: Track, credits: bool) -> int | None:
-    """How many photos a piece holds; None when it leaves room for fewer than two changes."""
-    slots = _slots(track, credits)
+def _thin(slots: list[float], pace: float) -> list[float]:
+    """The changes kept for photos of about `pace` seconds: from each one kept, the next one
+    nearest `pace` on, as long as it is within half a `pace` more (else the next one). All of
+    them at PHOTO_SECONDS, for which they were made."""
+    if pace <= PHOTO_SECONDS or not slots:
+        return slots
+    kept = [slots[0]]
+    rest = slots[1:]
+    while rest:
+        near = [t for t in rest if t - kept[-1] <= 1.5 * pace] or rest[:1]
+        chosen = min(near, key=lambda t: abs(t - kept[-1] - pace))
+        kept.append(chosen)
+        rest = [t for t in rest if t > chosen]
+    return kept
+
+
+def photos_for(track: Track, credits: bool, pace: float = PHOTO_SECONDS) -> int | None:
+    """How many photos a piece holds at `pace` seconds a photo, about; None when it leaves room
+    for fewer than two changes."""
+    slots = _slots(track, credits, pace)
     if slots is None:
         return None
     return len(slots) - 1 if credits else len(slots)
@@ -247,7 +266,7 @@ def fit_to_music(clip: Clip, track: Track | None) -> Clip:
     low, high = (CREDITS_MIN, CREDITS_MAX) if clip.credits else (1.0, 4.0)
     wanted = (low + high) / 2
 
-    slots = _slots(track, clip.credits)
+    slots = _slots(track, clip.credits, clip.pace)
     if slots is not None and len(slots) >= len(photos) + (1 if clip.credits else 0):
         # Changes set in advance: each photo from one to the next.
         n = len(photos)
@@ -267,7 +286,7 @@ def fit_to_music(clip: Clip, track: Track | None) -> Clip:
 
     # Made longer or shorter until the last photo gives way where the piece can end after it.
     scale = 1.0
-    cuts = _cuts(shots, photos, marks, scale)
+    cuts = _cuts(shots, photos, marks, scale, clip.pace)
     for _ in range(FILL_TRIES):
         if low <= finish - cuts[-1] <= high:
             break
@@ -276,7 +295,7 @@ def fit_to_music(clip: Clip, track: Track | None) -> Clip:
         if not FILL[0] <= new <= FILL[1]:
             break
         scale = new
-        cuts = _cuts(shots, photos, marks, scale)
+        cuts = _cuts(shots, photos, marks, scale, clip.pace)
     # Never past the piece: the last photos that do not fit are left out.
     dropped = 0
     while len(photos) > 1 and finish - cuts[-1] < low:
@@ -313,7 +332,11 @@ def _marks(a: MusicAnalysis) -> list[_Mark]:
 
 
 def _cuts(
-    shots: Sequence[Shot], photos: Sequence[int], marks: Sequence[_Mark], scale: float
+    shots: Sequence[Shot],
+    photos: Sequence[int],
+    marks: Sequence[_Mark],
+    scale: float,
+    pace: float = PHOTO_SECONDS,
 ) -> list[float]:
     """Where each change happens, with the times of the photos made `scale` times as long: into
     the first photo, after each photo (into the next one or into the credits)."""
@@ -321,23 +344,27 @@ def _cuts(
         [(shots[i].seconds - shots[i].transition_seconds) * scale for i in group]
         for _, group in itertools.groupby(photos, key=lambda i: shots[i].scene)
     ]
-    return _lay(marks, scenes)
+    return _lay(marks, scenes, pace)
 
 
-def _lay(marks: Sequence[_Mark], scenes: Sequence[Sequence[float]]) -> list[float]:
+def _lay(
+    marks: Sequence[_Mark], scenes: Sequence[Sequence[float]], pace: float = PHOTO_SECONDS
+) -> list[float]:
     """Where each change happens for scenes of photos of these times: into the first photo
-    (after the title), after each photo (into the next one or into the credits)."""
+    (after the title), after each photo (into the next one or into the credits). A photo stays
+    CUT_MIN to CUT_MAX seconds, as many times longer as `pace` is than PHOTO_SECONDS."""
+    span = pace / PHOTO_SECONDS
     bars = [m for m in marks if m.strength >= DOWNBEAT]
     steady = [m for m in marks if m.strength >= BEAT]
     lone = [m for m in marks if m.strength == LONE]
     first = [m for m in bars if TITLE_SECONDS - 1 <= m.at <= TITLE_SECONDS + 2]
     cuts = [_snap(first or marks, TITLE_SECONDS, TITLE_SECONDS - 1, TITLE_SECONDS + 2, scene=True)]
     for times in scenes:
-        grid, step, length = _step(bars, steady, cuts[-1], sum(times) / len(times))
+        grid, step, length = _step(bars, steady, cuts[-1], sum(times) / len(times), span)
         for position, own in enumerate(times):
             last = position == len(times) - 1
-            now = _restep(grid, cuts[-1], step, length) if step else 0
-            cut = _on_grid(grid, cuts[-1], now, last) if now else None
+            now = _restep(grid, cuts[-1], step, length, span) if step else 0
+            cut = _on_grid(grid, cuts[-1], now, last, span) if now else None
             if cut is None:
                 cut = _off_grid(steady, lone, cuts[-1], own, last)
             cuts.append(cut)
@@ -413,7 +440,7 @@ def _off_grid(
 
 
 def _step(
-    bars: Sequence[_Mark], beats: Sequence[_Mark], at: float, seconds: float
+    bars: Sequence[_Mark], beats: Sequence[_Mark], at: float, seconds: float, span: float = 1.0
 ) -> tuple[Sequence[_Mark], int, float]:
     """What the photos of a scene beginning at `at` change on, every how many, and how long
     they are there: the whole number of bars nearest `seconds`, or of beats when no number of
@@ -422,7 +449,7 @@ def _step(
         length = _length_at(grid, at)
         if not length:
             continue
-        fitting = [k for k in range(1, 17) if CUT_MIN <= k * length <= CUT_MAX]
+        fitting = [k for k in range(1, 17) if CUT_MIN * span <= k * length <= CUT_MAX * span]
         if fitting:
             return grid, min(fitting, key=lambda k: abs(k * length - seconds)), length
     return bars, 0, 0.0
@@ -434,13 +461,13 @@ def _length_at(grid: Sequence[_Mark], at: float) -> float:
     return float(np.median(np.diff(ahead))) if len(ahead) >= 2 else 0.0
 
 
-def _restep(grid: Sequence[_Mark], at: float, step: int, length: float) -> int:
+def _restep(grid: Sequence[_Mark], at: float, step: int, length: float, span: float = 1.0) -> int:
     """`step`, unless the bars have become much longer or shorter since the scene began (the
     beat heard twice as slow or fast): then as many as keep the photos about as long."""
     now = _length_at(grid, at)
     if not now or abs(now / length - 1) <= RETEMPO:
         return step
-    fitting = [k for k in range(1, 17) if CUT_MIN <= k * now <= CUT_MAX]
+    fitting = [k for k in range(1, 17) if CUT_MIN * span <= k * now <= CUT_MAX * span]
     return min(fitting, key=lambda k: abs(k * now - step * length)) if fitting else step
 
 
@@ -470,12 +497,14 @@ def _anchor(grid: Sequence[_Mark], first: int) -> int | None:
     return behind[-1] if behind else low
 
 
-def _on_grid(grid: Sequence[_Mark], at: float, step: int, last: bool) -> float | None:
+def _on_grid(
+    grid: Sequence[_Mark], at: float, step: int, last: bool, span: float = 1.0
+) -> float | None:
     """The mark `step` bars (or beats) after `at`, counted from the part the music is in (see
     _anchor): when `at` is off that count, the counted mark nearest `step` on; for the last
     photo of a scene a new part when one is near. None when the music has no such mark."""
     first = int(np.searchsorted([m.at for m in grid], at + 1e-6, side="right"))
-    shortest, longest = CUT_MIN * (1 - BAR_SLACK), CUT_MAX * (1 + BAR_SLACK)
+    shortest, longest = CUT_MIN * span * (1 - BAR_SLACK), CUT_MAX * span * (1 + BAR_SLACK)
     anchor = _anchor(grid, first)
     if anchor is not None:
         counted = [

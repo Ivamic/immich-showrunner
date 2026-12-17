@@ -305,7 +305,8 @@ class Registry:
 
     async def save_album_slideshow(self, album_id: UUID, **values: Any) -> None:
         """Set fields of the slideshows of an album (`enabled`, `mood`, `music_seed`,
-        `places`, `auto_mood`, `planned`), creating its row if there is none."""
+        `places`, `level_horizon`, `photo_order`, `cull`, `auto_mood`, `planned`), creating its
+        row if there is none."""
         statement = insert(AlbumSlideshowRow).values(album_id=album_id, **values)
         await self._session.execute(
             statement.on_conflict_do_update(

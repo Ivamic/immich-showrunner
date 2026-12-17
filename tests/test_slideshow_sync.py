@@ -565,6 +565,28 @@ async def test_tilted_photos_are_levelled_unless_the_album_says_no(
 
 
 @pytest.mark.anyio
+async def test_an_album_chosen_by_hand_shows_every_photo_by_meaning(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    first = FakeSpecials(data)
+    await one_pass(immich, session, out, first)
+    (culled,) = first.clips
+    registry = Registry(session)
+    await registry.save_album_slideshow(album_id(1), photo_order="meaning", cull=False)
+    await registry.commit()
+    album = next(iter(immich.albums))
+    immich.touch(album, "2026-02-01T00:00:00.000Z")
+    again = FakeSpecials(data)
+    await one_pass(immich, session, out, again)
+    every = again.clips
+    assert sum(len(c.photos) for c in every) >= len(culled.photos)
+    assert every[0].version != culled.version, "planned again"
+
+
+@pytest.mark.anyio
 async def test_slideshows_wait_for_their_hours(session: AsyncSession, tmp_path: Path) -> None:
     """Outside the hours of the schedule no slideshow is begun (D-114); in them, it is."""
     immich = photo_album(years=(2023,))

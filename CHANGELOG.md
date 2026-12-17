@@ -30,9 +30,18 @@ between releases.
 - **The files of one shot show once in a slideshow**: RAW and JPEG, edits, crops and stitched
   panoramas of one photo (the same number of file, taken at the same time) are one photo, shown
   by the panorama when there is one, else by the best of them.
+- **Two new choices for the slideshows of an album**, on its page: the order of the photos,
+  by date or by meaning (alike photos together, for an album with no story in time: nature,
+  the best shots of the years; no more than three close shots in a row); and Leave out weak
+  photos, on by default. Switched off, for an album chosen by hand, every photo but near
+  copies and junk is shown, on longer music or in more slideshows.
 
 ### Changed
 
+- **An edit saved with another date is still one photo**: files of one number found at
+  another time (an edit saved weeks later, a copy with another time zone) are one shot when very
+  alike, shown by the best of them at the time the photo was taken. Phone names that are a date
+  (IMG_20190708_173320) are not taken for the number of a shot.
 - **Near copies are told by SigLIP 2** once photos have its vector: photos taken one after
   another are one when very alike, or fairly alike and taken within five seconds; without the
   vector, as before.
@@ -59,6 +68,14 @@ between releases.
   measured for how much a phrase ends there (the melody falling quiet and coming in again), for
   the changes between phrases: the pieces are looked at again once, after the update (about ten
   minutes for the set).
+- **Calmer joins between photos**: within a scene a photo may move a place or two so that
+  standing and lying photos change shape less often, and a picture far apart in its light is not
+  followed by one like the picture before it. Dissolves stay longer between photos alike, and are
+  short between photos of another shape or far apart in their light. A panorama is travelled
+  along a part of it, around what draws the eye, slowly and from left to right, instead of from
+  one end to the other. Every slideshow is made again.
+- **A calm pace for landscapes**: an album whose photos mostly show no one (nature, views)
+  is shown at about six seconds a photo instead of four, on whole bars of its music.
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media

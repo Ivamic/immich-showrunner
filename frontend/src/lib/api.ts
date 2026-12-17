@@ -330,6 +330,8 @@ export interface SlideshowReport {
 	not_looked?: number;
 }
 
+export type PhotoOrder = 'time' | 'meaning';
+
 export interface AlbumSlideshow {
 	/** False: off for this album; null: as the settings say. */
 	enabled: boolean | null;
@@ -339,6 +341,10 @@ export interface AlbumSlideshow {
 	places: boolean | null;
 	/** Photos with a tilted horizon are turned level. */
 	level_horizon: boolean;
+	/** The order of the photos: by the time of taking or by meaning. */
+	order: PhotoOrder;
+	/** Poor photos are left out; off: every photo but near copies is shown. */
+	cull: boolean;
 	slideshows: Slideshow[];
 }
 
@@ -351,6 +357,8 @@ export const putAlbumSlideshow = (
 		mood?: Mood | null;
 		places?: boolean | null;
 		level_horizon?: boolean;
+		order?: PhotoOrder;
+		cull?: boolean;
 		other_music?: boolean;
 	}
 ) => request<AlbumSlideshow>('PUT', `/shows/${show}/slideshow`, change);

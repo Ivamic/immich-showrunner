@@ -52,6 +52,7 @@ from showrunner.targets.base import JELLYFIN, KODI, SLIDESHOWS, FileKind
 router = APIRouter()
 
 Mood = Literal["calm", "wistful", "bright", "upbeat", "solemn", "cinematic"]
+Order = Literal["time", "meaning"]
 Language = Literal["en", "de", "fr", "it", "ru"]
 
 
@@ -196,6 +197,10 @@ class AlbumSlideshowOut(BaseModel):
     """The places under the title for this album; None: as the settings say."""
     level_horizon: bool = True
     """Photos with a tilted horizon are turned level (D-134)."""
+    order: Order = "time"
+    """The order of the photos: by the time of taking or by meaning (D-141)."""
+    cull: bool = True
+    """Poor photos are left out; off: every photo but near copies and junk is shown (D-141)."""
     slideshows: list[SlideshowOut]
 
 
@@ -204,6 +209,8 @@ class AlbumSlideshowIn(BaseModel):
     mood: Mood | None = None
     places: bool | None = None
     level_horizon: bool | None = None
+    order: Order | None = None
+    cull: bool | None = None
     other_music: bool = False
 
 
@@ -259,6 +266,8 @@ async def album_slideshow(
         auto_mood=choice.auto_mood if choice is not None else None,
         places=choice.places if choice is not None else None,
         level_horizon=choice.level_horizon if choice is not None else True,
+        order="meaning" if choice is not None and choice.photo_order == "meaning" else "time",
+        cull=choice.cull if choice is not None else True,
         slideshows=slideshows,
     )
 
@@ -319,8 +328,8 @@ async def choose(
     albums: AlbumsDep,
 ) -> AlbumSlideshowOut:
     """Keep a choice; the next pass plans and draws it. A field left out stays as it was;
-    `null` gives `enabled`, `mood` and `places` back to the settings and the photos, and turns
-    `level_horizon` back on."""
+    `null` gives `enabled`, `mood` and `places` back to the settings and the photos, turns
+    `level_horizon` and `cull` back on and `order` back to the time of taking."""
     registry = Registry(db)
     await row_for(registry, albums, album_id)
     current = (await registry.album_slideshows()).get(album_id)
@@ -334,6 +343,10 @@ async def choose(
         values["places"] = body.places
     if "level_horizon" in sent:
         values["level_horizon"] = body.level_horizon is not False
+    if "order" in sent:
+        values["photo_order"] = body.order or "time"
+    if "cull" in sent:
+        values["cull"] = body.cull is not False
     if body.other_music:
         values["music_seed"] = (current.music_seed if current is not None else 0) + 1
     if values:

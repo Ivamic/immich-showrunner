@@ -199,6 +199,8 @@ def test_the_slideshows_of_an_album_their_state_and_a_look(
         "auto_mood": None,
         "places": None,
         "level_horizon": True,
+        "order": "time",
+        "cull": True,
         "slideshows": [],
     }
     plan_of(empty_database, album)
@@ -337,6 +339,13 @@ def test_a_choice_for_an_album_asks_for_a_pass(client: TestClient, world: World)
     assert got["level_horizon"] is False, "a field left out stays"
     got = client.put(f"/api/shows/{album}/slideshow", json={"level_horizon": True}).json()
     assert got["level_horizon"] is True
+    got = client.put(f"/api/shows/{album}/slideshow", json={"order": "meaning", "cull": False})
+    assert (got.json()["order"], got.json()["cull"]) == ("meaning", False)
+    got = client.put(f"/api/shows/{album}/slideshow", json={"mood": "calm"}).json()
+    assert (got["order"], got["cull"]) == ("meaning", False), "fields left out stay"
+    got = client.put(f"/api/shows/{album}/slideshow", json={"order": None, "cull": None}).json()
+    assert (got["order"], got["cull"]) == ("time", True), "null: by time, culled"
+    assert client.put(f"/api/shows/{album}/slideshow", json={"order": "random"}).status_code == 422
     assert client.put(f"/api/shows/{album}/slideshow", json={"mood": "sad"}).status_code == 422
 
 

@@ -44,7 +44,7 @@ from showrunner.slideshow.library import (
 )
 from showrunner.slideshow.models import BEAT_THIS, BEAT_THIS_MELS, ensure
 from showrunner.slideshow.music import MusicAnalysis, MusicError
-from showrunner.slideshow.plan import Clip, plan_album, years
+from showrunner.slideshow.plan import MEANING, TIME, Clip, pace_of, plan_album, years
 from showrunner.slideshow.plan import Piece as Planned
 from showrunner.slideshow.render import RenderError, RenderOptions
 from showrunner.slideshow.score import Track, choose_tracks, fit_to_music, photos_for
@@ -246,6 +246,7 @@ async def plan_specials(
         key = f"{show.album_id}/{seed}" + (f"/{music_seed}" if music_seed else "")
         pieces = choose_tracks(music, mood, key) if music else []
         whole = show.season_mode is SeasonMode.SINGLE
+        pace = pace_of(inputs)
         clips = plan_album(
             show.album_id,
             show.sort_title,
@@ -261,9 +262,14 @@ async def plan_specials(
             ),
             level=choice.level_horizon if choice is not None else True,
             pieces=[
-                Planned(t.id, t.analysis.end - t.analysis.start, photos_for(t, context.credits))
+                Planned(
+                    t.id, t.analysis.end - t.analysis.start, photos_for(t, context.credits, pace)
+                )
                 for t in pieces
             ],
+            pace=pace,
+            cull=choice.cull if choice is not None else True,
+            order=MEANING if choice is not None and choice.photo_order == MEANING else TIME,
         )
         clips = music_in_turn(clips, pieces)
         specials = specials_of(show, clips, style)
