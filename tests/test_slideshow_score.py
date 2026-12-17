@@ -27,6 +27,7 @@ from showrunner.slideshow.score import (
     PHRASES,
     TARGET_LUFS,
     Track,
+    bar_cuts,
     choose_tracks,
     fit_to_music,
     photos_for,
@@ -485,6 +486,43 @@ def test_without_credits_the_last_marked_photo_lasts_to_the_end() -> None:
     assert made.seconds == pytest.approx(a.end - a.start)
 
 
-def test_on_the_bars_nothing_is_set_in_advance() -> None:
-    assert photos_for(track(1), True) is None
+def test_on_the_bars_the_changes_are_laid_in_advance() -> None:
     assert Track("x", analysis(), "", "calm").rule == ON_BARS
+    piece = track(1)
+    cuts = bar_cuts(piece.analysis)
+    _, bars = grid(piece)
+    assert on([c for c in cuts if c <= bars[-1]], bars)  # past the last bar: on the cut list
+    assert photos_for(piece, True) == len([c for c in cuts if c <= 199.5 - 3.0]) - 1
+    assert photos_for(track(2, pulse=0.0), True) is None  # no beat: the photos keep their times
+
+
+@pytest.mark.parametrize("bpm", [51.7, 93.8, 111.1])
+def test_on_the_bars_a_slideshow_ends_with_its_piece(bpm: float) -> None:
+    # A bar of 4.64 s (as Americana), 2.56 s, 2.16 s: seldom the four seconds a photo has.
+    piece = track(1, 180.0, bpm=bpm)
+    made = planned(piece)
+    _, bars = grid(piece)
+    assert made.seconds == pytest.approx(piece.analysis.end - piece.analysis.start)
+    assert on(cut_times(made)[:-1], bars)
+    assert made.music[0].fade_out == ENDING_FADE
+
+
+def test_a_slideshow_never_runs_past_its_piece() -> None:
+    # Too many photos for a piece without a beat: the last ones are left out.
+    piece = track(1, 60.0, pulse=0.0)
+    made = fit_to_music(clip(30, 3), piece)
+    assert made.seconds <= piece.analysis.end - piece.analysis.start + 1e-6
+    assert len(made.photos) < 30
+    assert made.left_out >= 30 - len(made.photos)
+
+
+def test_a_short_piece_with_more_scenes_than_photos() -> None:
+    # Photos without vectors (not yet looked at by SigLIP 2) and a piece for fewer photos than
+    # the album has scenes: some scenes give none.
+    piece = track(1, 40.0)
+    holds = photos_for(piece, True)
+    assert holds is not None
+    items = [photo_of(n, n) for n in range(1, 41)]
+    (made,) = plan_album(album_id(1), "Trip", items, pieces=[Piece("t1", 39.5, holds)])
+    assert made.photos  # each day one at least: more than the piece holds
+    assert fit_to_music(made, piece).seconds == pytest.approx(39.5)

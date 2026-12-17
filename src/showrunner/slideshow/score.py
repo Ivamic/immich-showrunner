@@ -17,9 +17,11 @@ seconds); where they are further apart, as few photos as fill the time between t
 evenly, changing with a long soft dissolve (FREE_TRANSITION), so that no change sounds out of
 time. Where the music has no beats left, the photos keep the times of the cut list; where it has no
 first beats of bars left, a change goes to the beat nearest its time, as before. A slideshow is
-one piece (D-126): planned for as many photos as the piece holds, its photos are made a little
-longer or shorter, all alike, until the credits end with the piece; a slideshow too short for its
-piece ends at a phrase, the music fading out. Every piece is brought to the same loudness
+one piece (D-126): its changes are laid over the whole piece in advance (`bar_cuts`, as one long
+scene of photos of PHOTO_SECONDS), so that it is planned for as many photos as they leave room
+for and its credits end with the piece, as a bar is seldom four seconds long; a slideshow too short
+for its piece ends at a phrase, the music fading out. A slideshow never runs past its piece: the
+photos that do not fit are left out. Every piece is brought to the same loudness
 (-16 LUFS), never above a true peak of -1 dBTP."""
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from showrunner.slideshow.plan import (
     FILL,
     MAX_SECONDS,
     MIN_SECONDS,
+    PHOTO_SECONDS,
     TITLE_SECONDS,
     AudioPart,
     Clip,
@@ -181,26 +184,38 @@ def rule_of(a: MusicAnalysis) -> str:
     return ON_BARS
 
 
+def bar_cuts(a: MusicAnalysis) -> list[float]:
+    """Where the photos change on the first beats of bars, in slideshow time: laid as for one
+    scene of photos of PHOTO_SECONDS from the title to the end of the piece, so that how many
+    photos the piece holds is known before they are chosen. Nothing for music without a beat to
+    follow: its photos keep their times, made longer or shorter to end with it."""
+    marks = _marks(a)
+    if not marks:
+        return []
+    finish = a.end - a.start
+    count = math.ceil(finish / (CUT_MIN * (1 - BAR_SLACK))) + 1
+    return [c for c in _lay(marks, [[PHOTO_SECONDS] * count]) if c <= finish]
+
+
 def _slots(track: Track, credits: bool) -> list[float] | None:
-    """Where the photos of a piece change, in slideshow time, when they are set in advance
-    (PHRASES, MARKED): the first into the first photo (after the title), the last into the
-    credits (or a photo before the end without them). None on the bars."""
+    """Where the photos of a piece change, in slideshow time, set in advance: the first into
+    the first photo (after the title), the last into the credits (or a photo before the end
+    without them). None when the piece leaves room for fewer than two."""
     a = track.analysis
     if track.rule == MARKED and track.cuts:
-        times = list(track.cuts)
+        slots = [t - a.start for t in track.cuts]
     elif track.rule == PHRASES:
-        times = phrase_cuts(a)
+        slots = [t - a.start for t in phrase_cuts(a)]
     else:
-        return None
+        slots = bar_cuts(a)
     finish = a.end - a.start
     last = finish - (CREDITS_MIN if credits else CUT_MIN)
-    slots = [t - a.start for t in times]
     slots = [t for t in slots if TITLE_SECONDS - 1 <= t <= last]
     return slots if len(slots) >= 2 else None
 
 
 def photos_for(track: Track, credits: bool) -> int | None:
-    """How many photos a piece holds when its changes are set in advance; None on the bars."""
+    """How many photos a piece holds; None when it leaves room for fewer than two changes."""
     slots = _slots(track, credits)
     if slots is None:
         return None
@@ -241,10 +256,9 @@ def fit_to_music(clip: Clip, track: Track | None) -> Clip:
         else:
             cuts = [*slots[:n], finish if len(slots) == n else slots[n]]
         whole = len(cuts) == len(slots) + (0 if clip.credits else 1)
-        if whole:
-            end, part = finish, replace(part, fade_out=ENDING_FADE)
-        else:
-            end = _ending(marks, cuts[-1], clip.credits)
+        end = finish if whole else min(_ending(marks, cuts[-1], clip.credits), finish)
+        if end == finish:
+            part = replace(part, fade_out=ENDING_FADE)
         beats = np.array([m.at for m in marks])
         retimed = _retime(shots, photos, cuts, end, beats)
         music = _trim([part], end)
@@ -263,15 +277,28 @@ def fit_to_music(clip: Clip, track: Track | None) -> Clip:
             break
         scale = new
         cuts = _cuts(shots, photos, marks, scale)
-    if low <= finish - cuts[-1] <= high:
-        end, part = finish, replace(part, fade_out=ENDING_FADE)
-    else:
-        end = _ending(marks, cuts[-1], clip.credits)
+    # Never past the piece: the last photos that do not fit are left out.
+    dropped = 0
+    while len(photos) > 1 and finish - cuts[-1] < low:
+        del shots[photos[-1]]
+        photos = [i for i, s in enumerate(shots) if s.kind == "photo"]
+        cuts.pop()
+        dropped += 1
+    end = finish if low <= finish - cuts[-1] <= high else _ending(marks, cuts[-1], clip.credits)
+    end = min(end, finish)
+    if end == finish:
+        part = replace(part, fade_out=ENDING_FADE)
     beats = np.array([m.at for m in marks])
     retimed = _retime(shots, photos, cuts, end, beats)
     music = _trim([part], end)
     credits = (track.credit,) if music else ()
-    return replace(clip, shots=tuple(retimed), music=tuple(music), music_credits=credits)
+    return replace(
+        clip,
+        shots=tuple(retimed),
+        music=tuple(music),
+        music_credits=credits,
+        left_out=clip.left_out + dropped,
+    )
 
 
 def _marks(a: MusicAnalysis) -> list[_Mark]:
@@ -290,14 +317,22 @@ def _cuts(
 ) -> list[float]:
     """Where each change happens, with the times of the photos made `scale` times as long: into
     the first photo, after each photo (into the next one or into the credits)."""
+    scenes = [
+        [(shots[i].seconds - shots[i].transition_seconds) * scale for i in group]
+        for _, group in itertools.groupby(photos, key=lambda i: shots[i].scene)
+    ]
+    return _lay(marks, scenes)
+
+
+def _lay(marks: Sequence[_Mark], scenes: Sequence[Sequence[float]]) -> list[float]:
+    """Where each change happens for scenes of photos of these times: into the first photo
+    (after the title), after each photo (into the next one or into the credits)."""
     bars = [m for m in marks if m.strength >= DOWNBEAT]
     steady = [m for m in marks if m.strength >= BEAT]
     lone = [m for m in marks if m.strength == LONE]
     first = [m for m in bars if TITLE_SECONDS - 1 <= m.at <= TITLE_SECONDS + 2]
     cuts = [_snap(first or marks, TITLE_SECONDS, TITLE_SECONDS - 1, TITLE_SECONDS + 2, scene=True)]
-    for _, group in itertools.groupby(photos, key=lambda i: shots[i].scene):
-        scene = list(group)
-        times = [(shots[i].seconds - shots[i].transition_seconds) * scale for i in scene]
+    for times in scenes:
         grid, step, length = _step(bars, steady, cuts[-1], sum(times) / len(times))
         for position, own in enumerate(times):
             last = position == len(times) - 1

@@ -835,6 +835,8 @@ def _unlike(scene: Sequence[PlanPhoto], count: int) -> list[PlanPhoto]:
     best photo unlike those chosen before (DIVERSE), or else its best."""
     if count >= len(scene):
         return list(scene)
+    if count <= 0:
+        return []
     chosen: list[PlanPhoto] = []
     bounds = [round(i * len(scene) / count) for i in range(count + 1)]
     for a, b in pairwise(bounds):

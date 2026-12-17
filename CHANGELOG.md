@@ -44,8 +44,11 @@ between releases.
   time. Without the vector, photos are chosen as before.
 - **One slideshow, one piece of music**: a year gets a slideshow for each 150 photos left after
   near copies and junk, each a stretch of its time, and each slideshow is one piece with as many
-  photos as it holds (about four seconds a photo); the photos are made a little longer or shorter
-  so that the credits end with the piece. A stretch with fewer photos takes a shorter piece of
+  photos as it holds: the changes on the bars are laid over the whole piece first (a photo keeps
+  the whole number of bars nearest four seconds), and the slideshow gets a photo for each, so that
+  the credits end with the piece however long its bars are. A new scene no longer waits for a new
+  part of the music: the changes still count their bars from where a part begins. A slideshow
+  never runs past its piece. A stretch with fewer photos takes a shorter piece of
   its mood, or ends the piece early at a phrase. There is no more crossing over from one piece to
   the next, and no more twenty minutes a season: a long year has more slideshows, a photo not
   chosen for the music is not shown. Every slideshow is made again.
