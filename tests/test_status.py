@@ -92,10 +92,10 @@ def test_sync_now_and_force(client: TestClient) -> None:
 
 
 def test_a_pass_uses_and_clears_the_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[dict[str, bool]] = []
+    seen: list[dict[str, Any]] = []
 
     async def fake_sync(
-        settings: Any, sessions: Any, **kwargs: bool
+        settings: Any, sessions: Any, **kwargs: Any
     ) -> tuple[list[SyncReport], list[str]]:
         seen.append(kwargs)
         return [report()], []
@@ -107,7 +107,10 @@ def test_a_pass_uses_and_clears_the_request(monkeypatch: pytest.MonkeyPatch) -> 
 
     asyncio.run(one_pass(None, None, state))  # type: ignore[arg-type]
     asyncio.run(one_pass(None, None, state))  # type: ignore[arg-type]
-    assert seen == [{"full": True, "force": True}, {"full": False, "force": False}]
+    assert seen == [
+        {"full": True, "force": True, "again": frozenset()},
+        {"full": False, "force": False, "again": frozenset()},
+    ]
     assert state.last_ok is True and not state.running
 
 
@@ -177,3 +180,55 @@ def test_kodi_that_is_off_is_said_once(caplog: pytest.LogCaptureFixture) -> None
         "Kodi answers again",
     ]
     assert not state.kodi_offline
+
+
+def test_a_quick_pass_reads_the_albums_with_work_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    """0.7.0-rc.1 left them to the full pass once an hour: photos and music crawled."""
+    seen: list[frozenset[UUID]] = []
+    left = report()
+    left.unfinished_albums = frozenset({ALBUM})
+    left.photos_waiting = 12
+
+    async def fake_sync(
+        settings: Any, sessions: Any, **kwargs: Any
+    ) -> tuple[list[SyncReport], list[str]]:
+        seen.append(kwargs["again"])
+        return [left], []
+
+    monkeypatch.setattr(scheduler_module, "sync_once", fake_sync)
+    state = State()
+    state.last_full_sync_at = datetime.now(UTC)
+    asyncio.run(one_pass(None, None, state))  # type: ignore[arg-type]
+    asyncio.run(one_pass(None, None, state))  # type: ignore[arg-type]
+    assert seen == [frozenset(), frozenset({ALBUM})]
+    assert state.unfinished == {ALBUM} and state.photos_waiting == 12
+
+
+def test_albums_that_only_wait_for_the_hours_of_drawing_are_left_till_then() -> None:
+    state = State()
+    waiting = report()
+    waiting.unfinished_albums = frozenset({ALBUM})
+    waiting.draws_from = datetime(2026, 12, 18, 23, 0, tzinfo=UTC)
+    state.record([waiting], [])
+    assert state.again(datetime(2026, 12, 18, 12, 0, tzinfo=UTC)) == frozenset()
+    assert state.again(datetime(2026, 12, 18, 23, 5, tzinfo=UTC)) == {ALBUM}
+    waiting.music_waiting = 3
+    state.record([waiting], [])
+    assert state.again(datetime(2026, 12, 18, 12, 0, tzinfo=UTC)) == {ALBUM}, "music to look at"
+
+
+def test_the_page_sees_what_the_pass_does(client: TestClient) -> None:
+    from showrunner.progress import Activity, Step
+
+    sign_in(client)
+    state: State = client.app.state.status  # type: ignore[attr-defined]
+    waiting = report()
+    waiting.photos_waiting, waiting.slideshows_for_photos = 40, 2
+    state.record([waiting], [])
+    state.running = True
+    state.activity = Activity(Step.PHOTOS, 3, 40, "Holidays")
+    data: dict[str, Any] = client.get("/api/status").json()
+    assert data["activity"] == {"step": "photos", "done": 3, "total": 40, "detail": "Holidays"}
+    assert data["photos_waiting"] == 40 and data["slideshows_for_photos"] == 2
+    state.running = False
+    assert client.get("/api/status").json()["activity"] is None

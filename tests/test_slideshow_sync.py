@@ -269,6 +269,7 @@ async def one_pass(
             slideshow=kw.get("slideshow") or FakeSlideshow(),
             specials=specials,
             on_slideshow=kw.get("on_slideshow"),
+            again=kw.get("again", ()),
         )
     return report
 
@@ -963,7 +964,9 @@ async def test_the_music_is_looked_at_as_long_as_its_time_allows(
     import showrunner.sync.specials as specials_module
     from showrunner.slideshow.music import MusicAnalysis
 
-    pieces = [SimpleNamespace(id=f"piece-{n}", path=tmp_path / f"{n}.mp3") for n in range(5)]
+    pieces = [
+        SimpleNamespace(id=f"piece-{n}", title="", path=tmp_path / f"{n}.mp3") for n in range(5)
+    ]
     looked: list[Any] = []
 
     async def nothing(*_: Any) -> None:
@@ -997,3 +1000,110 @@ async def test_the_music_is_looked_at_as_long_as_its_time_allows(
     assert looked == pieces[:3] and context.music_waiting == 2
     await context.music()
     assert looked == pieces and context.music_waiting == 0
+
+
+# --- work left by a pass (0.7.0-rc.2) --------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_a_quick_pass_goes_on_with_the_work_a_full_one_left(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An album drawn before keeps its stamp while its new slideshow waits, and that stamp still
+    matches Immich: a quick pass reads it only because the pass before left work on it."""
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    await one_pass(immich, session, out, FakeSpecials(data))
+    monkeypatch.setattr("showrunner.slideshow.plan.PLAN_VERSION", 99)
+    report = await one_pass(immich, session, out, SlowMusic(data), full=True)
+    assert report.unfinished_albums == {album_id(1)}
+    unaware = FakeSpecials(data)
+    await one_pass(immich, session, out, unaware)
+    assert unaware.made == [], "not changed in Immich: a quick pass alone leaves it"
+    told = FakeSpecials(data)
+    report = await one_pass(immich, session, out, told, again=report.unfinished_albums)
+    assert told.made == ["2023-0"]
+    assert report.unfinished_albums == frozenset(), "drawn and stamped"
+
+
+def parts_in(out: Path) -> list[str]:
+    return sorted(p.stem for p in out.rglob("Specials/*.mp4"))
+
+
+@pytest.mark.anyio
+async def test_the_slideshows_drawn_before_stay_until_their_album_is_drawn_anew(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under new rules a year may have fewer slideshows: those it no longer has stay while the
+    new ones wait (for the music here), and go once they are drawn."""
+    immich = photo_album(years=(2023,))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    monkeypatch.setattr("showrunner.slideshow.plan.CLIP_PHOTOS", 3)
+    first = FakeSpecials(data)
+    await one_pass(immich, session, out, first)
+    before = parts_in(out)
+    assert len(before) >= 2, first.made
+    monkeypatch.setattr("showrunner.slideshow.plan.CLIP_PHOTOS", 150)
+    monkeypatch.setattr("showrunner.slideshow.plan.PLAN_VERSION", 99)
+    report = await one_pass(immich, session, out, SlowMusic(data), full=True)
+    assert report.removed == 0 and parts_in(out) == before, "all stay while the music waits"
+    later = FakeSpecials(data)
+    report = await one_pass(immich, session, out, later, again=report.unfinished_albums)
+    assert later.made == ["2023-0"]
+    assert len(parts_in(out)) == 1 and report.removed >= 2, "the others go with it"
+
+
+@needs_links
+@pytest.mark.anyio
+async def test_the_links_to_slideshows_drawn_before_stay_with_them(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a folder of slideshows, the output folders keep their links to the old ones as long
+    as the folder keeps them, though the link to the new one is already there."""
+    immich = photo_album(years=(2023,))
+    monkeypatch.setattr("showrunner.slideshow.plan.CLIP_PHOTOS", 3)
+    await store_pass(immich, session, tmp_path, FakeSpecials(tmp_path / "data"))
+    before = parts_in(tmp_path / "out")
+    assert len(before) >= 2
+    monkeypatch.setattr("showrunner.slideshow.plan.CLIP_PHOTOS", 150)
+    monkeypatch.setattr("showrunner.slideshow.plan.PLAN_VERSION", 99)
+    store, jellyfin = await store_pass(immich, session, tmp_path, SlowMusic(tmp_path / "data"))
+    assert store.removed == 0 and jellyfin.removed == 0
+    assert parts_in(tmp_path / "out") == before
+    assert len(list((tmp_path / "store").rglob("*.mp4"))) == len(before)
+
+
+@pytest.mark.anyio
+async def test_a_pass_says_what_it_does(session: AsyncSession, tmp_path: Path) -> None:
+    from showrunner.progress import Activity, Step, watched
+
+    immich = photo_album(years=(2023,))
+    out = tmp_path / "out"
+    out.mkdir()
+    seen: list[Activity] = []
+    with watched(seen.append):
+        report = await one_pass(immich, session, out, FakeSpecials(tmp_path / "data"))
+    steps = list(dict.fromkeys(a.step for a in seen))
+    assert steps == [Step.IMMICH, Step.PHOTOS, Step.PLAN, Step.FILES, Step.DRAW]
+    photos = [a for a in seen if a.step is Step.PHOTOS]
+    assert photos[0] == Activity(Step.PHOTOS, 0, 7, "Holidays") and photos[-1].done == 6
+    assert seen[-1] == Activity(Step.DRAW, 0, 1, "Holidays · Photos 2023")
+    assert report.photos_waiting == 0 and report.slideshows_for_music == 0
+
+
+@pytest.mark.anyio
+async def test_the_report_counts_what_slideshows_wait_for(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    immich = photo_album(years=(2023, 2024))
+    out, data = tmp_path / "out", tmp_path / "data"
+    out.mkdir()
+    report = await one_pass(immich, session, out, SlowMusic(data), slideshow=CountingSlideshow(9))
+    assert report.photos_waiting == 5 and report.music_waiting == 3
+    assert report.slideshows_for_music == 1, "2024 has two photos looked at: no slideshow yet"
+    night = FakeSpecials(data, schedule=NIGHTS)
+    report = await one_pass(immich, session, out, night, again=report.unfinished_albums)
+    assert report.slideshows_for_photos == 0 and report.photos_waiting == 0
+    assert report.draws_from == MONDAY_NOON.replace(hour=23, minute=0)

@@ -30,6 +30,7 @@ from showrunner.artwork.worker import ArtworkWorker, music_task, render_task, re
 from showrunner.immich.client import ImmichClient, ImmichError
 from showrunner.model.naming import WHOLE_ALBUM
 from showrunner.model.show import SINGLE_SEASON, SeasonMode, Show, Special
+from showrunner.progress import Step, step
 from showrunner.schedule_hours import is_open, server_now
 from showrunner.slideshow.content import album_mood
 from showrunner.slideshow.library import (
@@ -112,6 +113,7 @@ class SpecialsContext:
                 self.music_waiting = len(left) - index
                 log.info("slideshows: %d pieces of music wait to be looked at", self.music_waiting)
                 break
+            step(Step.MUSIC, index, len(left), piece.title or piece.id)
             try:
                 data = await self.worker.run(music_task, str(piece.path), beat_model)
                 found = MusicAnalysis.from_dict(data)
@@ -241,6 +243,7 @@ async def plan_specials(
         if assets is None:
             result.append((show, folder))
             continue
+        step(Step.PLAN, album_ids.index(show.album_id), len(album_ids), show.sort_title)
         choice = choices.get(show.album_id)
         if choice is not None and choice.enabled is False:
             # Switched off for this album on the page: its slideshows go.

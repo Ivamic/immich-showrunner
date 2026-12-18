@@ -205,6 +205,8 @@ class AlbumSlideshowOut(BaseModel):
     cull: bool = True
     """Poor photos are left out; off: every photo but near copies and junk is shown (D-141)."""
     slideshows: list[SlideshowOut]
+    music_waiting: int = 0
+    """Pieces of music still to be looked at, as the last pass left them."""
 
 
 class AlbumSlideshowIn(BaseModel):
@@ -234,7 +236,7 @@ def _row_of(rows: list[FileRow], year: int, part: int) -> FileRow | None:
 
 @router.get("/shows/{album_id}/slideshow")
 async def album_slideshow(
-    album_id: UUID, user: CurrentUser, db: DbDep, albums: AlbumsDep
+    album_id: UUID, user: CurrentUser, db: DbDep, albums: AlbumsDep, request: Request
 ) -> AlbumSlideshowOut:
     registry = Registry(db)
     await row_for(registry, albums, album_id)
@@ -273,6 +275,7 @@ async def album_slideshow(
         order="meaning" if choice is not None and choice.photo_order == "meaning" else "time",
         cull=choice.cull if choice is not None else True,
         slideshows=slideshows,
+        music_waiting=state_of(request).music_waiting,
     )
 
 
@@ -359,7 +362,7 @@ async def choose(
         await registry.save_album_slideshow(album_id, **values)
         await registry.commit()
         state_of(request).request()
-    return await album_slideshow(album_id, user, db, albums)
+    return await album_slideshow(album_id, user, db, albums, request)
 
 
 @router.get("/shows/{album_id}/slideshow/video")

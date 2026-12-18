@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The state of the sync: the last pass, what it could not do, and a pass on request. -->
 <script lang="ts">
-	import { getStatus, syncNow, type Status } from '#lib/api.js';
+	import { getStatus, syncNow, type Activity, type Status } from '#lib/api.js';
 	import { errorMessage } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
@@ -48,6 +48,34 @@
 		return new Date(value).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 	}
 
+	// What the pass does now, in words: the item being worked on counted from 1.
+	const targets: Record<string, () => string> = {
+		jellyfin: () => 'Jellyfin',
+		kodi: () => 'Kodi',
+		slideshows: m.status_slideshows_label
+	};
+	function activity(a: Activity): string {
+		const values = {
+			done: String(Math.min(a.done + 1, a.total)),
+			total: String(a.total),
+			detail: targets[a.detail]?.() ?? a.detail
+		};
+		const steps: Record<Activity['step'], (v: typeof values) => string> = {
+			immich: m.status_step_immich,
+			photos: m.status_step_photos,
+			music: m.status_step_music,
+			plan: m.status_step_plan,
+			files: m.status_step_files,
+			draw: m.status_step_draw,
+			tell: m.status_step_tell
+		};
+		return steps[a.step](values);
+	}
+
+	function clock(value: string): string {
+		return new Date(value).toLocaleString(getLocale(), { weekday: 'short', timeStyle: 'short' });
+	}
+
 	const reasons: Record<string, () => string> = {
 		not_a_video: m.skip_not_a_video,
 		trashed: m.skip_trashed,
@@ -79,9 +107,12 @@
 
 {#if status}
 	<section class="summary">
-		<div>
+		<div class="state">
 			{#if status.running}
 				<StatusBadge tone="info" live>{m.status_running()}</StatusBadge>
+				{#if status.activity}
+					<span class="now" aria-live="polite">{activity(status.activity)}</span>
+				{/if}
 			{:else if status.held}
 				<StatusBadge tone="warning" dot>{m.status_held()}</StatusBadge>
 			{:else if status.ok === false}
@@ -127,7 +158,20 @@
 						drawn: String(status.slideshows_drawn),
 						waiting: String(status.slideshows_waiting)
 					})}
+					{#if status.slideshows_for_photos}
+						· {m.status_slideshows_for_photos({ count: String(status.slideshows_for_photos) })}
+					{/if}
+					{#if status.slideshows_for_music}
+						· {m.status_slideshows_for_music({ count: String(status.slideshows_for_music) })}
+					{/if}
+					{#if status.draws_from}
+						· {m.status_slideshows_from({ time: clock(status.draws_from) })}
+					{/if}
 				</dd>
+			{/if}
+			{#if status.photos_waiting}
+				<dt>{m.status_photos_label()}</dt>
+				<dd>{m.status_photos_waiting({ count: String(status.photos_waiting) })}</dd>
 			{/if}
 			{#if status.music_waiting}
 				<dt>{m.status_music_label()}</dt>
@@ -276,6 +320,17 @@
 		color: var(--color-text-muted);
 		font-size: var(--text-sm);
 		margin: var(--space-2) 0;
+	}
+	.state {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+	}
+	.now {
+		color: var(--color-text-muted);
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
 	}
 	.offline {
 		margin-left: var(--space-2);

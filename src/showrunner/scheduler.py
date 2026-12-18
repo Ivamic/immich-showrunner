@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from showrunner.config import Settings
 from showrunner.immich.client import ImmichError
+from showrunner.progress import Activity, watched
 from showrunner.runner import SetupError, sync_once
 from showrunner.sync.service import SyncReport
 from showrunner.targets.base import JELLYFIN, KODI
@@ -70,6 +71,16 @@ class State:
     slideshows_drawn: int = 0
     slideshows_waiting: int = 0
     music_waiting: int = 0
+    # Photos still to look at, slideshows waiting for photos or music, and when the hours for
+    # drawing begin when the slideshows wait for them.
+    photos_waiting: int = 0
+    slideshows_for_photos: int = 0
+    slideshows_for_music: int = 0
+    draws_from: datetime | None = None
+    # Albums with work left by the last pass: the next one reads them though they did not change.
+    unfinished: frozenset[UUID] = frozenset()
+    # What the pass running does now.
+    activity: Activity | None = None
     foreign: list[Foreign] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     # A pass asked for from the page; `force` carries out a held mass removal.
@@ -113,9 +124,22 @@ class State:
         self.slideshows_drawn = max((r.slideshows_drawn for r in reports), default=0)
         self.slideshows_waiting = max((r.slideshows_waiting for r in reports), default=0)
         self.music_waiting = max((r.music_waiting for r in reports), default=0)
+        self.photos_waiting = first.photos_waiting
+        self.slideshows_for_photos = max((r.slideshows_for_photos for r in reports), default=0)
+        self.slideshows_for_music = max((r.slideshows_for_music for r in reports), default=0)
+        self.draws_from = next((r.draws_from for r in reports if r.draws_from), None)
+        self.unfinished = first.unfinished_albums
         self.foreign = [Foreign(str(o.action.path), o.detail) for r in reports for o in r.foreign][
             :MAX_LISTED
         ]
+
+    def again(self, now: datetime) -> frozenset[UUID]:
+        """The albums a quick pass reads though they did not change: those with work left, unless
+        all that is left is to draw and the hours for drawing have not begun."""
+        only_drawing = not (self.photos_waiting or self.music_waiting or self.artwork_waiting)
+        if only_drawing and self.draws_from is not None and now < self.draws_from:
+            return frozenset()
+        return self.unfinished
 
     def failed(self, message: str) -> None:
         self.last_ok, self.last_error, self.errors = False, message, [message]
@@ -138,8 +162,12 @@ async def one_pass(
     )
     force, state.force_next, state.full_next = state.force_next, False, False
     state.running = True
+    again = frozenset() if full else state.again(now)
     try:
-        reports, notes = await sync_once(settings, sessions, full=full, force=force)
+        with watched(lambda activity: setattr(state, "activity", activity)):
+            reports, notes = await sync_once(
+                settings, sessions, full=full, force=force, again=again
+            )
     except (ImmichError, SetupError, OSError) as exc:
         state.failed(str(exc))
         log.error("sync failed: %s", exc)
@@ -163,6 +191,7 @@ async def one_pass(
             log.info("%s", note)
     finally:
         state.running = False
+        state.activity = None
         state.last_sync_at = datetime.now(UTC)
 
 

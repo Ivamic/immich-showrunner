@@ -24,6 +24,14 @@ class ForeignOut(BaseModel):
     detail: str
 
 
+class ActivityOut(BaseModel):
+    step: str
+    """immich, photos, music, plan, files, draw or tell (`showrunner.progress.Step`)."""
+    done: int
+    total: int
+    detail: str
+
+
 class Status(BaseModel):
     version: str
     running: bool
@@ -51,6 +59,14 @@ class Status(BaseModel):
     slideshows_waiting: int
     music_waiting: int = 0
     """Pieces of music still to be looked at: no slideshow is drawn until they are."""
+    photos_waiting: int = 0
+    """Photos still to be looked at: a year is drawn once all its photos are."""
+    slideshows_for_photos: int = 0
+    slideshows_for_music: int = 0
+    draws_from: datetime | None = None
+    """When the hours for drawing begin, if slideshows wait for them."""
+    activity: ActivityOut | None = None
+    """What the pass running does now."""
 
 
 class SyncRequest(BaseModel):
@@ -92,6 +108,15 @@ async def status(request: Request, user: CurrentUser) -> Status:
         slideshows_drawn=s.slideshows_drawn,
         slideshows_waiting=s.slideshows_waiting,
         music_waiting=s.music_waiting,
+        photos_waiting=s.photos_waiting,
+        slideshows_for_photos=s.slideshows_for_photos,
+        slideshows_for_music=s.slideshows_for_music,
+        draws_from=s.draws_from,
+        activity=(
+            ActivityOut(step=a.step.value, done=a.done, total=a.total, detail=a.detail)
+            if (a := s.activity) is not None and s.running
+            else None
+        ),
     )
 
 

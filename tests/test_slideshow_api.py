@@ -202,7 +202,10 @@ def test_the_slideshows_of_an_album_their_state_and_a_look(
         "order": "time",
         "cull": True,
         "slideshows": [],
+        "music_waiting": 0,
     }
+    client.app.state.status.music_waiting = 12  # type: ignore[attr-defined]
+    assert client.get(f"/api/shows/{album}/slideshow").json()["music_waiting"] == 12
     plan_of(empty_database, album)
     (waiting,) = client.get(f"/api/shows/{album}/slideshow").json()["slideshows"]
     assert waiting["state"] == "waiting" and waiting["photos"] == 23

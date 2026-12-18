@@ -34,6 +34,12 @@ between releases.
   the best shots of the years; no more than three close shots in a row); and Leave out weak
   photos, on by default. Switched off, for an album chosen by hand, every photo but near
   copies and junk is shown, on longer music or in more slideshows.
+- **The status page tells what the sync is doing**: while it runs, what it does now and how far it
+  is (reading the albums of Immich, looking at photos, at the music, choosing the photos of
+  slideshows, drawing one, telling Jellyfin or Kodi); after it, how many photos and pieces of music
+  are still to be looked at, how many slideshows wait for them, and when the hours for drawing begin
+  if the slideshows wait for those. The page of an album tells what each slideshow waits for and how
+  much of it is left, and whether the one drawn before is shown meanwhile.
 
 ### Changed
 
@@ -80,12 +86,20 @@ between releases.
   years nearest that are looked at first, and the one drawn before stays meanwhile. Slideshows
   not there yet are drawn first, then those of albums changed in Immich or on the page, then
   those drawn again only for new rules. Music is looked at within the time of each sync, as
-  photos are, and no slideshow is drawn until all of it is; the status page tells how many
-  pieces are left, and the page of an album what each slideshow waits for.
+  photos are, and no slideshow is drawn until all of it is. The slideshows drawn before stay
+  until their album is drawn anew, even those the new rules no longer have (a year once in four
+  parts, now in one).
 - **Each slideshow shows as soon as it is drawn**: it is written to the output folders (or linked
   from the folder of slideshows), with its NFO, and Jellyfin or Kodi is told about its show right
   away. Before, the slideshows drawn in a pass all waited for the last of them, and the media
   server heard of them only when the pass ended.
+
+### Fixed
+
+- **Work left by a sync goes on every few minutes**: photos still to look at, pictures still to draw
+  and slideshows still to draw are taken up again by the quick syncs, every five minutes by default,
+  and no longer only by the full sync once an hour. An album that had not changed in Immich since
+  its files were written waited for it, so the first syncs after an update crawled.
 
 ### Security
 

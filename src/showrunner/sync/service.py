@@ -5,8 +5,9 @@ If Immich can not be read completely, the pass stops before anything is planned:
 could not be read must never look like an album without videos."""
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
@@ -19,6 +20,8 @@ from showrunner.immich.client import (
 from showrunner.immich.models import Album, Asset
 from showrunner.model.naming import show_folder_name
 from showrunner.model.show import Options, SeasonMode, Show, Skipped, Special, build_show
+from showrunner.progress import Step, step
+from showrunner.schedule_hours import is_open, next_change
 from showrunner.store.registry import Registry
 from showrunner.sync.artwork import ArtworkContext, ArtworkError, ArtworkPlan, plan_artwork
 from showrunner.sync.executor import (
@@ -38,6 +41,7 @@ from showrunner.sync.slideshow import (
 )
 from showrunner.sync.specials import RenderError, SpecialsContext, plan_specials
 from showrunner.targets.base import SLIDESHOWS, DesiredFile, FileKind, ImageSource, Target
+from showrunner.targets.specials import SPECIALS_FOLDER
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +89,15 @@ class SyncReport:
     slideshows_failed: list[str] = field(default_factory=list)
     # Pieces of music still to be looked at: no slideshow is drawn until they are (D-142).
     music_waiting: int = 0
+    # Photos still to be looked at in the albums read, and the slideshows waiting for them or
+    # for the music; when the next hours for drawing begin, if the slideshows wait for them.
+    photos_waiting: int = 0
+    slideshows_for_photos: int = 0
+    slideshows_for_music: int = 0
+    draws_from: datetime | None = None
+    # Albums with work left after this pass (photos, pictures, slideshows): the next pass reads
+    # them again even when it is a quick one and they did not change in Immich.
+    unfinished_albums: frozenset[UUID] = field(default_factory=frozenset)
     # Albums whose slideshow was drawn again and replaced (in the folder of slideshows).
     renewed_albums: set[UUID] = field(default_factory=set)
     # People of the albums read in this pass: name as written for the media server -> Immich id.
@@ -119,6 +132,12 @@ class _Held:
     actions: list[Action] = field(default_factory=list)
     links: list[DesiredFile] = field(default_factory=list)
     entries: dict[PurePosixPath, Entry] = field(default_factory=dict)
+    # Slideshows drawn before that the album no longer has: removed once it is drawn anew.
+    removals: list[Action] = field(default_factory=list)
+
+    def albums(self) -> set[UUID]:
+        """Albums with a slideshow held back here."""
+        return {a.album_id for a in self.actions} | {f.album_id for f in self.links}
 
     def versions(self) -> set[str]:
         return {_version(a.desired) for a in self.actions if _version(a.desired)} | {
@@ -157,20 +176,23 @@ async def read_immich(
     *,
     full: bool,
     record_shows: bool,
+    again: Collection[UUID] = (),
 ) -> ImmichView:
     """Read the albums and build their shows. A quick pass (`full=False`) leaves alone the albums
-    that have not changed since their files were last written. With `record_shows`, a new album
-    gets its row (and so its folder name) in the registry."""
+    that have not changed since their files were last written, but for those in `again`: work
+    on them was left for later (photos to look at, slideshows to draw). With `record_shows`, a
+    new album gets its row (and so its folder name) in the registry."""
     view = ImmichView()
     albums = await immich.albums()
     rows = await registry.shows()
     view.albums = len(albums)
     view.visible = frozenset(album.id for album in albums)
-    for album in albums:
+    for index, album in enumerate(albums):
         row = rows.get(album.id)
         if (
             row is not None
             and not full
+            and album.id not in again
             and _unchanged(album, row.album_updated_at, row.assets_modified_at)
         ):
             view.untouched.add(album.id)
@@ -185,6 +207,7 @@ async def read_immich(
         )
         view.folders[album.id] = folder
         view.read.append(album)
+        step(Step.IMMICH, index, len(albums), album.album_name)
         if row is not None and row.hidden:
             # Hidden on the page: no files, as if the album were not shared.
             view.hidden.add(album.id)
@@ -218,12 +241,16 @@ async def apply_output(
     ready_slideshows: frozenset[PurePosixPath] | None = None,
     renewed: frozenset[UUID] = frozenset(),
     held: _Held | None = None,
+    drawing: Collection[UUID] = (),
 ) -> SyncReport:
     """Bring the output folder of one target in line with `view`, all but the slideshows still to
     be drawn: those wait in `held` (see `_write_drawn`). Nothing is committed here. `pictures`
-    keeps what was downloaded or drawn for one target, so that another takes it from there."""
+    keeps what was downloaded or drawn for one target, so that another takes it from there.
+    The slideshows of an album with one still to draw, here or in `drawing` (held by the folder
+    of slideshows), are not removed: those drawn before stay until the album is drawn anew."""
     held = _Held() if held is None else held
     name = output.target.name
+    step(Step.FILES, detail=name)
     report = SyncReport(
         dry_run=output.executor is None,
         target=name,
@@ -284,6 +311,9 @@ async def apply_output(
     cache = {} if pictures is None else pictures
     actions = await _with_pictures(immich, plan.actions, report, cache, artwork)
     actions, held.actions = _hold_videos(actions)
+    kept = set(drawing) | held.albums()
+    held.removals = [a for a in actions if _slideshow_removal(a) and a.album_id in kept]
+    actions = [a for a in actions if a not in held.removals]
     executor.ensure_marker()
     for action in actions:
         await _apply(executor, action, report, registry, name)
@@ -296,11 +326,16 @@ async def apply_output(
     return report
 
 
-async def finish_pass(view: ImmichView, registry: Registry, reports: Sequence[SyncReport]) -> None:
+async def finish_pass(
+    view: ImmichView, registry: Registry, reports: Sequence[SyncReport]
+) -> frozenset[UUID]:
     """Remember the people and how the albums looked, then commit everything the targets wrote.
     When a target held a mass removal or could not reach its folder, no album is stamped: the next
-    quick pass must look at them all again."""
+    quick pass must look at them all again. Returns the albums read with work left: an album not
+    stamped keeps the stamp of before, which may still match Immich, so the next quick pass is
+    told to read it all the same."""
     await registry.remember_people(view.people)
+    unfinished = {album.id for album in view.read}
     if not any(report.held or report.folder_missing for report in reports):
         failed = set().union(*(report.failed_albums for report in reports))
         # Shows with videos still to look at for their pictures are read again next time.
@@ -312,7 +347,9 @@ async def finish_pass(view: ImmichView, registry: Registry, reports: Sequence[Sy
                     album.id, album.updated_at, album.last_modified_asset_timestamp
                 )
         await registry.settle_prompts([a.id for a in view.read if a.id not in failed])
+        unfinished &= failed
     await registry.commit()
+    return frozenset(unfinished)
 
 
 async def sync_outputs(
@@ -327,6 +364,7 @@ async def sync_outputs(
     slideshow: SlideshowContext | None = None,
     specials: SpecialsContext | None = None,
     on_slideshow: SlideshowWritten | None = None,
+    again: Collection[UUID] = (),
 ) -> list[SyncReport]:
     """One pass for every output. A dry run (no output has an executor) writes nothing, neither
     to the disks nor to the database. With `artwork`, the shows get pictures drawn from the
@@ -334,9 +372,10 @@ async def sync_outputs(
 
     Everything else is written first; then the slideshows are drawn one by one, and each is
     written to every output, committed and handed to `on_slideshow` as soon as it is drawn: a
-    slideshow does not wait for the others of the pass."""
+    slideshow does not wait for the others of the pass. `again`: albums a quick pass reads
+    though they did not change (see `finish_pass`)."""
     writes = any(output.executor is not None for output in outputs)
-    view = await read_immich(immich, registry, options, full=full, record_shows=writes)
+    view = await read_immich(immich, registry, options, full=full, record_shows=writes, again=again)
     if slideshow is not None and writes:
         albums = [album for album in view.read if album.id not in view.hidden]
         view.photos = await look_at_photos(immich, albums, registry, slideshow)
@@ -399,6 +438,7 @@ async def sync_outputs(
     reports = []
     ordered = sorted(outputs, key=lambda o: o.target.name != SLIDESHOWS)
     helds = [_Held() for _ in ordered]
+    drawing: set[UUID] = set()
     for output, held in zip(ordered, helds, strict=True):
         report = await apply_output(
             view,
@@ -411,13 +451,16 @@ async def sync_outputs(
             ready_slideshows=ready,
             renewed=frozenset(renewed),
             held=held,
+            drawing=frozenset(drawing),
         )
+        drawing |= held.albums()
         reports.append(report)
         if output.target.name == SLIDESHOWS:
             ready = frozenset(e.path for e in await registry.entries(SLIDESHOWS))
             renewed |= report.renewed_albums
-    if specials is not None:
-        for report in reports:
+    for report in reports:
+        report.photos_waiting = view.photos.left
+        if specials is not None:
             report.music_waiting = specials.music_waiting
     if writes:
         await _draw_held(
@@ -437,7 +480,9 @@ async def sync_outputs(
             if emptied:
                 log.info("slideshows: %d old ones left the trash", emptied)
     if writes:
-        await finish_pass(view, registry, reports)
+        unfinished = await finish_pass(view, registry, reports)
+        for report in reports:
+            report.unfinished_albums = unfinished
     return reports
 
 
@@ -543,6 +588,18 @@ def _hold_videos(actions: Sequence[Action]) -> tuple[list[Action], list[Action]]
     return now, later
 
 
+def _slideshow_removal(action: Action) -> bool:
+    """The removal of a slideshow, of a link to one or of its NFO."""
+    if action.type is not ActionType.REMOVE:
+        return False
+    if action.kind is FileKind.VIDEO:
+        return True
+    return action.path.parent.name == SPECIALS_FOLDER and action.kind in (
+        FileKind.LINK,
+        FileKind.EPISODE_NFO,
+    )
+
+
 def _version(file: DesiredFile | None) -> str:
     return file.video.version if file is not None and file.video is not None else ""
 
@@ -614,9 +671,15 @@ async def _draw_held(
         (pair for pair in wanted.values() if not pair[0].waiting),
         key=lambda pair: (rank[pair[0].version], -pair[0].year, pair[0].part),
     )
+    for _, report, _ in outputs:
+        report.slideshows_for_photos = sum(1 for s, _ in wanted.values() if s.waiting == "photos")
+        report.slideshows_for_music = sum(1 for s, _ in wanted.values() if s.waiting == "music")
+        if specials is not None and order and not is_open(specials.schedule, specials.now()):
+            report.draws_from = next_change(specials.schedule, specials.now())
     for position, (special, album_id) in enumerate(order):
         if specials is None or not (specials.drawn(special.version) or specials.may_begin()):
             continue
+        step(Step.DRAW, position, len(order), f"{special.clip.title} · {special.title}")
         try:
             path, digest = await specials.draw(
                 immich, special, album_id, queue=len(order) - position - 1
@@ -639,6 +702,16 @@ async def _draw_held(
         await registry.commit()
         if on_slideshow is not None:
             await on_slideshow(view.visible)
+    # The slideshows an album no longer has go once all of its new ones are written.
+    drawing = set().union(*(held.albums() for _, _, held in outputs))
+    for output, report, held in outputs:
+        if output.executor is None:
+            continue
+        for action in held.removals:
+            if action.album_id not in drawing:
+                await _apply(output.executor, action, report, registry, output.target.name)
+        if held.removals:
+            await registry.commit()
     for _, report, held in outputs:
         report.slideshows_waiting += sum(1 for a in held.actions if a.kind is FileKind.VIDEO)
         report.failed_albums |= {a.album_id for a in held.actions}

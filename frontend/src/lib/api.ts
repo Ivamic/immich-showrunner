@@ -96,6 +96,22 @@ export interface Status {
 	slideshows_waiting: number;
 	/** Pieces of music still to be looked at: no slideshow is drawn until they are. */
 	music_waiting: number;
+	/** Photos still to be looked at: a year is drawn once all its photos are. */
+	photos_waiting: number;
+	slideshows_for_photos: number;
+	slideshows_for_music: number;
+	/** When the hours for drawing begin, if slideshows wait for them. */
+	draws_from: string | null;
+	/** What the pass running does now. */
+	activity: Activity | null;
+}
+
+export interface Activity {
+	step: 'immich' | 'photos' | 'music' | 'plan' | 'files' | 'draw' | 'tell';
+	/** The item being worked on, counted from 0, and how many there are. */
+	done: number;
+	total: number;
+	detail: string;
 }
 
 export type SeasonMode = 'year' | 'single';
@@ -350,6 +366,8 @@ export interface AlbumSlideshow {
 	/** Poor photos are left out; off: every photo but near copies is shown. */
 	cull: boolean;
 	slideshows: Slideshow[];
+	/** Pieces of music still to be looked at, as the last sync left them. */
+	music_waiting: number;
 }
 
 export const getAlbumSlideshow = (show: string) =>

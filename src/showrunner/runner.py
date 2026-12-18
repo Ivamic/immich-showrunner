@@ -19,6 +19,7 @@ from showrunner.immich.client import (
     missing_permissions,
 )
 from showrunner.model.show import Options
+from showrunner.progress import Step, step
 from showrunner.slideshow.words import language_of
 from showrunner.store.registry import Registry
 from showrunner.sync.artwork import ArtworkContext
@@ -190,9 +191,10 @@ async def sync_once(
     dry_run: bool = False,
     full: bool = True,
     force: bool = False,
+    again: frozenset[UUID] = frozenset(),
 ) -> tuple[list[SyncReport], list[str]]:
     """Run one pass for every target and tell their media servers. Returns a report per target
-    and notes for the log."""
+    and notes for the log. `again`: albums a quick pass reads though they did not change."""
     if not settings.path_mappings:
         raise SetupError("SHOWRUNNER_PATH_MAP is empty: the app would not know where to link")
     outputs = outputs_from(settings, dry_run=dry_run)
@@ -252,12 +254,15 @@ async def sync_once(
             slideshow=slideshow,
             specials=specials,
             on_slideshow=None if dry_run else _media_servers_told(settings, sessions),
+            again=again,
         )
         if dry_run:
             await session.rollback()
     if dry_run:
         return reports, notes
     for report in reports:
+        if report.target in (JELLYFIN, KODI):
+            step(Step.TELL, detail=report.target)
         if report.target == JELLYFIN:
             notes.extend(await tell_jellyfin_of(settings, sessions, report))
         elif report.target == KODI:

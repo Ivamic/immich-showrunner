@@ -29,6 +29,7 @@ from showrunner.artwork.select import FrameLook
 from showrunner.artwork.worker import ArtworkWorker, photo_look_task, shared_worker
 from showrunner.immich.client import ImmichClient, ImmichError, ImmichUnreachableError
 from showrunner.immich.models import Album, Asset
+from showrunner.progress import Step, step
 from showrunner.slideshow.content import is_junk
 from showrunner.slideshow.embed import unpack
 from showrunner.slideshow.horizon import Horizon
@@ -135,6 +136,11 @@ class PhotoReport:
     def incomplete(self) -> set[UUID]:
         return set(self.waiting)
 
+    @property
+    def left(self) -> int:
+        """Photos still to look at, in all the albums read."""
+        return sum(self.waiting.values())
+
 
 class _Model:
     """A model, asked for once per pass and only when a photo needs it."""
@@ -191,6 +197,7 @@ async def look_at_photos(
                 order.append(key)
             work.setdefault(key, []).append((album, photo, need))
     order.sort(key=lambda key: (len(work[key]), -key[1]))
+    total = sum(len(every) for every in work.values())
     started = context.clock()
     done: set[UUID] = set()
     stopped = False
@@ -210,6 +217,7 @@ async def look_at_photos(
                 stopped = True
                 unfinished(album, photo)
                 continue
+            step(Step.PHOTOS, len(done), total, album.album_name)
             models = need if need is not None else LookModels()
             if had is None:
                 models = LookModels(await clip.get(), await geocalib.get(), await siglip.get())

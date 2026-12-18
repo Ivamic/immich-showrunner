@@ -298,9 +298,19 @@
 							{#if slideshow.state === 'drawn'}
 								<StatusBadge tone="success" dot>{m.album_slideshow_state_drawn()}</StatusBadge>
 							{:else if slideshow.waits_for === 'photos'}
-								<StatusBadge tone="neutral">{m.album_slideshow_state_photos()}</StatusBadge>
+								{@const count = String(slideshow.report.not_looked ?? 0)}
+								<StatusBadge tone="neutral">
+									{slideshow.state === 'older'
+										? m.album_slideshow_again_photos({ count })
+										: m.album_slideshow_new_photos({ count })}
+								</StatusBadge>
 							{:else if slideshow.waits_for === 'music'}
-								<StatusBadge tone="neutral">{m.album_slideshow_state_music()}</StatusBadge>
+								{@const count = String(album.music_waiting)}
+								<StatusBadge tone="neutral">
+									{slideshow.state === 'older'
+										? m.album_slideshow_again_music({ count })
+										: m.album_slideshow_new_music({ count })}
+								</StatusBadge>
 							{:else if slideshow.state === 'older'}
 								<StatusBadge tone="info" live>{m.album_slideshow_state_older()}</StatusBadge>
 							{:else}
