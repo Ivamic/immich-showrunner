@@ -33,6 +33,7 @@ from showrunner.immich.client import (
     ImmichClient,
     ImmichError,
     ImmichUnreachableError,
+    is_supported,
 )
 from showrunner.immich.models import ImmichUser
 from showrunner.store.models import UiSession, UiUser
@@ -50,7 +51,6 @@ WRITE_PERMISSIONS = (
     "person.update",
     "user.read",
 )
-SUPPORTED_MAJOR = 3
 # Sessions are extended at most this often, to avoid a database write on every request.
 EXTEND_SESSION_AFTER = timedelta(days=1)
 
@@ -130,7 +130,7 @@ async def app_user_id(immich: ImmichFactory, settings: Settings) -> UUID:
 
 async def check_version(client: ImmichClient) -> None:
     version = await client.server_version()
-    if version.major != SUPPORTED_MAJOR:
+    if not is_supported(version):
         raise ApiError(400, "immich_unsupported_version", version=str(version))
 
 

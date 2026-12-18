@@ -23,8 +23,9 @@
 > avec affiches, images et personnes, suivent les changements dans Immich et se corrigent sur une page
 > web. Attendez-vous à des bogues et à des changements entre les versions.
 
-Fonctionne avec Immich 3, Jellyfin 12 et Kodi 21 ; Jellyfin peut tourner dans Docker ou être
-installé comme paquet, Kodi lit son dossier par SMB.
+Fonctionne avec Immich 4 et 3 (Immich 3 reste pris en charge, mais n'a été testé activement que
+jusqu'à la 0.7.1), Jellyfin 12 et Kodi 21 ; Jellyfin peut tourner dans Docker ou être installé comme
+paquet, Kodi lit son dossier par SMB.
 
 Une application compagnon auto-hébergée pour [Immich](https://immich.app). Elle fait apparaître les
 vidéos de vos albums Immich dans [Jellyfin](https://jellyfin.org) et [Kodi](https://kodi.tv) comme

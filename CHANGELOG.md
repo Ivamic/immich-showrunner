@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is 0.x, anything may change
 between releases.
 
+## [Unreleased]
+
+### Added
+
+- **Immich 4 is supported**, checked against Immich 4.0.0 and 3.4.1. Immich 3 stays supported,
+  but from now on the app is tested actively on Immich 4 only: 0.7.1 is the last version tested
+  actively on Immich 3. Update the app first, then Immich: 0.7.0 and earlier let nobody sign in
+  to the page with Immich 4. Nothing else changes when Immich moves to 4: the same keys and
+  permissions, the same folder of the library (`/data`); the new machine learning models of
+  Immich 4 and its new database (PostgreSQL 19) do not concern the app.
+
+### Changed
+
+- Ready for what Immich 5 is to drop: people are renamed with PATCH (Immich takes it since 3.0,
+  and from 5 on only it), names and descriptions that come as null are read as empty, and the
+  videos and photos of an album are read by cursor whenever Immich gives one.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added

@@ -23,8 +23,9 @@
 > Bildern und Personen, folgen den Änderungen in Immich und lassen sich auf einer Webseite korrigieren.
 > Rechnen Sie mit Fehlern und Änderungen zwischen den Versionen.
 
-Funktioniert mit Immich 3, Jellyfin 12 und Kodi 21; Jellyfin kann in Docker laufen oder als Paket
-installiert sein, Kodi liest seinen Ordner über SMB.
+Funktioniert mit Immich 4 und 3 (Immich 3 wird weiter unterstützt, zuletzt aktiv getestet mit
+0.7.1), Jellyfin 12 und Kodi 21; Jellyfin kann in Docker laufen oder als Paket installiert sein, Kodi
+liest seinen Ordner über SMB.
 
 Eine selbst gehostete Begleit-App für [Immich](https://immich.app). Sie lässt die Videos Ihrer
 Immich-Alben in [Jellyfin](https://jellyfin.org) und [Kodi](https://kodi.tv) als ganz normale

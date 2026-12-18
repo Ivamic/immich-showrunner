@@ -45,13 +45,14 @@ class Immich:
         self.created = 0
         self.logged_out: list[str] = []
         self.password_login = True
+        self.version = {"major": 3, "minor": 4, "patch": 1}
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path.removeprefix("/api")
         key = request.headers.get("x-api-key")
         bearer = request.headers.get("authorization", "").removeprefix("Bearer ")
         if path == "/server/version":
-            return httpx2.Response(200, json={"major": 3, "minor": 4, "patch": 1})
+            return httpx2.Response(200, json=self.version)
         if path == "/auth/login":
             if not self.password_login:
                 return httpx2.Response(400, json={"message": "Password login disabled"})
@@ -189,6 +190,25 @@ def test_sign_in_with_a_key(client: TestClient) -> None:
     assert response.json()["can_write"] is False  # the page then only shows, it does not change
     response = client.post("/api/auth/login/key", json={"api_key": "no-such-key"})
     assert response.status_code == 401 and code(response) == "immich_invalid_api_key"
+
+
+@pytest.mark.parametrize(
+    ("major", "minor", "supported"),
+    [(2, 7, False), (3, 0, True), (3, 4, True), (4, 0, True), (5, 0, False)],
+)
+def test_immich_3_and_4_are_supported(
+    client: TestClient, immich: Immich, major: int, minor: int, supported: bool
+) -> None:
+    immich.version = {"major": major, "minor": minor, "patch": 0}
+    response = client.post(
+        "/api/auth/login", json={"email": "jellyfin@lab.test", "password": "pass-jf"}
+    )
+    if supported:
+        assert response.status_code == 200
+    else:
+        assert response.status_code == 400
+        assert code(response) == "immich_unsupported_version"
+        assert response.json()["params"]["version"] == f"{major}.{minor}.0"
 
 
 def test_without_a_secret_key_nobody_signs_in(empty_database: str, immich: Immich) -> None:

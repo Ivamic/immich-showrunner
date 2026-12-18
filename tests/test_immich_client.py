@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The client against canned answers shaped like the ones of Immich 3.4."""
+"""The client against canned answers shaped like the ones of Immich 3.4 and 4.0."""
 
 import json
 from typing import Any
@@ -81,23 +81,29 @@ async def test_albums_and_headers() -> None:
     assert albums[0].last_modified_asset_timestamp is not None
 
 
-async def test_album_videos_follows_pages() -> None:
+async def test_album_videos_follows_cursors() -> None:
+    """Immich 3.2 and later: the next page by the cursor, even where a page number comes too."""
     bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
         bodies.append(body)
-        if body["page"] == 1:
-            return httpx2.Response(200, json={"assets": {"items": [asset(1)], "nextPage": "2"}})
+        if "cursor" not in body:
+            page: dict[str, Any] = {"items": [asset(1)], "nextCursor": "abc", "nextPage": "2"}
+            return httpx2.Response(200, json={"assets": page})
         person = {"id": "8800ba4a-52a0-4f68-944a-6587ea5ff3c2", "name": "Anna"}
-        return httpx2.Response(
-            200, json={"assets": {"items": [asset(2, people=[person])], "nextPage": None}}
-        )
+        page = {
+            "items": [asset(2, people=[person])],
+            "nextCursor": None,
+            "nextPage": None,
+        }
+        return httpx2.Response(200, json={"assets": page})
 
     async with client(handler) as immich:
         videos = [video async for video in immich.album_videos(UUID(ALBUM_ID))]
 
-    assert [b["page"] for b in bodies] == [1, 2]
+    assert [b.get("cursor") for b in bodies] == [None, "abc"]
+    assert all("page" not in b for b in bodies)
     assert bodies[0]["albumIds"] == [ALBUM_ID]
     assert bodies[0]["type"] == "VIDEO"
     assert bodies[0]["withPeople"] is True
@@ -105,6 +111,82 @@ async def test_album_videos_follows_pages() -> None:
     assert videos[0].description.startswith("First steps")
     assert videos[0].local_date_time.hour == 14
     assert videos[1].people[0].name == "Anna"
+
+
+async def test_album_photos_follow_page_numbers_without_cursors() -> None:
+    """Immich 3.0 and 3.1 give no cursor: the next page by its number."""
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        page = body.get("page", 1)
+        following = str(page + 1) if page < 3 else None
+        return httpx2.Response(
+            200, json={"assets": {"items": [asset(page)], "nextPage": following}}
+        )
+
+    async with client(handler) as immich:
+        photos = [photo async for photo in immich.album_photos(UUID(ALBUM_ID))]
+
+    assert [b.get("page") for b in bodies] == [None, 2, 3]
+    assert all("cursor" not in b for b in bodies)
+    assert bodies[0]["type"] == "IMAGE"
+    assert len(photos) == 3
+
+
+async def test_null_names_and_descriptions_read_as_empty() -> None:
+    """Immich 5 will give null where 3 and 4 give an empty string."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/albums":
+            body = album() | {"description": None}
+            body["albumUsers"][1]["user"]["name"] = None
+            return httpx2.Response(200, json=[body])
+        if request.url.path == "/api/users/me":
+            return httpx2.Response(200, json={"id": OWNER_ID, "name": None, "email": "o@x.test"})
+        person = {"id": "8800ba4a-52a0-4f68-944a-6587ea5ff3c2", "name": None}
+        return httpx2.Response(
+            200,
+            json={
+                "people": [
+                    person
+                    | {
+                        "isHidden": False,
+                        "otherPeople": [{"sharedById": OWNER_ID, "name": None}],
+                        "sharedBy": [{"id": OWNER_ID, "name": None}],
+                    }
+                ],
+                "hasNextPage": False,
+            },
+        )
+
+    async with client(handler) as immich:
+        albums = await immich.albums()
+        user = await immich.current_user()
+        people = await immich.people()
+
+    assert albums[0].description == "" and albums[0].album_users[1].user.name == ""
+    assert user.name == ""
+    assert people[0].name == "" and people[0].other_people[0].name == ""
+    assert people[0].shared_by[0].name == ""
+
+
+async def test_a_person_is_renamed_with_patch() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={})
+
+    person = UUID("8800ba4a-52a0-4f68-944a-6587ea5ff3c2")
+    async with client(handler) as immich:
+        await immich.rename_person(person, "Anna", UUID(OWNER_ID))
+
+    assert seen[0].method == "PATCH"
+    assert seen[0].url.path == f"/api/people/{person}"
+    assert json.loads(seen[0].content) == {"name": "Anna", "userId": OWNER_ID}
+    assert seen[0].headers["content-type"] == "application/json"
 
 
 @pytest.mark.parametrize(

@@ -25,6 +25,9 @@ from showrunner.immich.pictures import PictureError, as_jpeg
 
 DEFAULT_TIMEOUT_S = 30.0
 SEARCH_PAGE_SIZE = 500
+# Major versions of Immich the app works with: 4 is tested on every release, 3 was tested last
+# with 0.7.1 and is kept working.
+SUPPORTED_MAJORS = frozenset({3, 4})
 
 # What the app reads with. `user.read` tells whose key it is.
 REQUIRED_PERMISSIONS = frozenset(
@@ -199,9 +202,10 @@ class ImmichClient:
             page += 1
 
     async def rename_person(self, person_id: UUID, name: str, user_id: UUID) -> None:
-        """Name a person for the user of the key only: `userId` keeps the name of the owner."""
+        """Name a person for the user of the key only: `userId` keeps the name of the owner.
+        PATCH: Immich takes it since 3.0, and from 5 on only it."""
         await self._request(
-            "PUT", f"/people/{person_id}", json={"name": name, "userId": str(user_id)}
+            "PATCH", f"/people/{person_id}", json={"name": name, "userId": str(user_id)}
         )
 
     async def group_requests(self) -> list[GroupRequest]:
@@ -276,24 +280,33 @@ class ImmichClient:
         return response.content, media_type
 
     async def _album_assets(self, album_id: UUID, kind: str) -> AsyncIterator[Asset]:
-        page: str | None = "1"
-        while page is not None:
-            response = await self._request(
-                "POST",
-                "/search/metadata",
-                json={
-                    "albumIds": [str(album_id)],
-                    "type": kind,
-                    "withExif": True,
-                    "withPeople": True,
-                    "size": SEARCH_PAGE_SIZE,
-                    "page": int(page),
-                },
-            )
+        # The next page is asked for by the cursor of the last answer when there is one, or by its
+        # number. Immich (3.2 to 4.0) gives a cursor only to the newer form of the query, with
+        # `filter`; to this one, with the fields deprecated since 3.2, it gives page numbers.
+        query: dict[str, Any] = {
+            "albumIds": [str(album_id)],
+            "type": kind,
+            "withExif": True,
+            "withPeople": True,
+            "size": SEARCH_PAGE_SIZE,
+        }
+        while True:
+            response = await self._request("POST", "/search/metadata", json=query)
             result = SearchPage.model_validate(response.json()["assets"])
             for asset in result.items:
                 yield asset
-            page = result.next_page
+            query.pop("cursor", None)
+            query.pop("page", None)
+            if result.next_cursor:
+                query["cursor"] = result.next_cursor
+            elif result.next_page:
+                query["page"] = int(result.next_page)
+            else:
+                return
+
+
+def is_supported(version: ServerVersion) -> bool:
+    return version.major in SUPPORTED_MAJORS
 
 
 def missing_permissions(info: ApiKeyInfo) -> frozenset[str]:

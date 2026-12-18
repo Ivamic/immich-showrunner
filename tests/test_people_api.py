@@ -54,7 +54,7 @@ class PeopleImmich(Immich):
             )
         if path.startswith("/people/") and path.endswith("/thumbnail"):
             return httpx2.Response(200, content=b"face", headers={"content-type": "image/jpeg"})
-        if path.startswith("/people/") and request.method == "PUT":
+        if path.startswith("/people/") and request.method == "PATCH":
             body = json.loads(request.content)
             self.renames.append({"key": key, **body})
             self.people[path.split("/")[2]]["name"] = body["name"]

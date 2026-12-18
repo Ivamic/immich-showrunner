@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The parts of Immich API answers that the app uses (checked against Immich 3.4)."""
+"""The parts of Immich API answers that the app uses (checked against Immich 3.4 and 4.0)."""
 
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+
+# A name or a description: Immich 3 and 4 give "" when there is none, Immich 5 will give null.
+Text = Annotated[str, BeforeValidator(lambda value: "" if value is None else value)]
 
 
 class ImmichModel(BaseModel):
@@ -29,7 +33,7 @@ class ApiKeyInfo(ImmichModel):
 
 class ImmichUser(ImmichModel):
     id: UUID
-    name: str
+    name: Text
     email: str
     cluster_group_id: UUID | None = None
 
@@ -37,12 +41,12 @@ class ImmichUser(ImmichModel):
 class LoginResult(ImmichModel):
     access_token: str
     user_id: UUID
-    name: str = ""
+    name: Text = ""
 
 
 class AlbumUserInfo(ImmichModel):
     id: UUID
-    name: str
+    name: Text
 
 
 class AlbumUser(ImmichModel):
@@ -53,7 +57,7 @@ class AlbumUser(ImmichModel):
 class Album(ImmichModel):
     id: UUID
     album_name: str
-    description: str = ""
+    description: Text = ""
     album_thumbnail_asset_id: UUID | None = None
     asset_count: int = 0
     updated_at: datetime
@@ -69,26 +73,26 @@ class Album(ImmichModel):
 
 class Person(ImmichModel):
     id: UUID
-    name: str = ""
+    name: Text = ""
 
 
 class OtherName(ImmichModel):
     """The name another user gave a shared person."""
 
     shared_by_id: UUID
-    name: str = ""
+    name: Text = ""
 
 
 class PersonUser(ImmichModel):
     id: UUID
-    name: str
+    name: Text
 
 
 class SharedPerson(ImmichModel):
     """A person as the user of the key sees it in the list of people."""
 
     id: UUID
-    name: str = ""
+    name: Text = ""
     is_hidden: bool = False
     other_people: list[OtherName] = Field(default_factory=list)
     shared_by: list[PersonUser] = Field(default_factory=list)
@@ -146,4 +150,6 @@ class Asset(ImmichModel):
 
 class SearchPage(ImmichModel):
     items: list[Asset]
+    # Since Immich 3.2; `next_page` is deprecated since then.
+    next_cursor: str | None = None
     next_page: str | None = None
