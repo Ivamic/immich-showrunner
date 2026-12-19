@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The registry on a real PostgreSQL. Needs SHOWRUNNER_TEST_DATABASE_URL; skipped without it."""
 
+import json
+import math
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -10,6 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from showrunner.store.db import to_json
 from showrunner.store.registry import Registry
 from showrunner.targets.base import DesiredFile, FileKind
 
@@ -122,3 +125,23 @@ async def test_files_and_marks_are_kept_per_target(registry: Registry) -> None:
     assert await registry.pending("kodi") == {A1} and await registry.pending("jellyfin") == set()
     await registry.clear_pending({A1}, "kodi")
     assert await registry.pending("kodi") == set()
+
+
+async def test_numbers_json_cannot_hold_are_kept_as_null(registry: Registry) -> None:
+    """PostgreSQL refuses NaN and infinity in JSON; one such value stopped every sync."""
+    await registry.save_photo_look(
+        ASSET,
+        "sum",
+        1,
+        {"quality": {"sharpness": math.nan}, "seen": [1.0, -math.inf]},
+        horizon={"v": 1, "roll": 8.09, "roll_uncertainty": math.inf},
+    )
+    await registry.commit()
+    row = (await registry.photo_looks([ASSET]))[ASSET]
+    assert row.look == {"quality": {"sharpness": None}, "seen": [1.0, None]}
+    assert row.horizon == {"v": 1, "roll": 8.09, "roll_uncertainty": None}
+
+
+def test_ordinary_json_is_written_as_before() -> None:
+    value = {"a": [1, 2.5, "x", None, True], "b": {"c": "й"}}
+    assert to_json(value) == json.dumps(value)

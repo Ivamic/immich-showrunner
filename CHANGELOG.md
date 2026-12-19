@@ -22,6 +22,14 @@ between releases.
   and from 5 on only it), names and descriptions that come as null are read as empty, and the
   videos and photos of an album are read by cursor whenever Immich gives one.
 
+### Fixed
+
+- A photo whose horizon GeoCalib could say nothing about (an even picture) stopped every sync
+  with "invalid input syntax for type json": its uncertainty was infinite, which PostgreSQL does
+  not take. It is now kept as the largest uncertainty, and the photo is turned only when its
+  straight lines say so, as before. Any other value that is not a number is written as empty,
+  with a warning in the log, instead of stopping the sync.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added

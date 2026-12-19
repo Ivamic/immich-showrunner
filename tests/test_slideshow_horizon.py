@@ -4,6 +4,7 @@ known camera, the straight lines tell a turned picture and are level once it is 
 rule turns only what both ways (or a sure GeoCalib) agree on, and never a photo that would lose a
 face; the plan moves the camera over the levelled picture."""
 
+import json
 import math
 from dataclasses import replace
 
@@ -15,6 +16,7 @@ from test_slideshow_plan import ALBUM, day, photo
 from fake_immich import asset_id
 from showrunner.artwork.faces import Face
 from showrunner.slideshow.horizon import (
+    UNSURE,
     Horizon,
     angle,
     fit,
@@ -23,6 +25,7 @@ from showrunner.slideshow.horizon import (
     level_image,
     level_point,
     lines,
+    measure,
     scale,
 )
 from showrunner.slideshow.plan import Clip, Shot, Transition, camera, level_of, plan_album
@@ -61,6 +64,28 @@ def test_unsure_fields_give_a_large_uncertainty() -> None:
     _, sure_one = fit(up, sure, latitude, sure)
     _, unsure_one = fit(up, sure * 0.01, latitude, sure * 0.01)
     assert unsure_one > sure_one * 5
+
+
+def test_a_field_with_no_answer_is_unsure_not_infinite() -> None:
+    """Weights of zero (an even picture) leave nothing to fit: the uncertainty is UNSURE, which
+    JSON and PostgreSQL take, where infinity stopped every sync."""
+    up, latitude = camera_fields(3.0, pitch=0.0, focal=380.0)
+    nothing = np.zeros(up.shape[1:], np.float32)
+    roll, uncertainty = fit(up, nothing, latitude, nothing)
+    assert uncertainty == UNSURE and math.isfinite(roll)
+    horizon = Horizon(roll=roll, roll_uncertainty=uncertainty, lines=0.0, lines_sure=0.0)
+    json.dumps(horizon.to_dict(), allow_nan=False)
+    assert angle(horizon) == 0.0
+
+
+def test_a_roll_that_is_not_a_number_counts_as_no_answer() -> None:
+    class Broken:
+        def roll(self, rgb: np.ndarray) -> tuple[float, float]:
+            return math.nan, math.inf
+
+    horizon = measure(np.full((200, 300, 3), 128, np.uint8), Broken())  # type: ignore[arg-type]
+    assert horizon.roll is None and horizon.roll_uncertainty is None
+    json.dumps(horizon.to_dict(), allow_nan=False)
 
 
 def grid_picture(tilt: float) -> np.ndarray:

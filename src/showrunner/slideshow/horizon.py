@@ -47,6 +47,9 @@ LINES_SURE = 0.2
 """The lines are sure enough to count (share of the lines that agree, see `lines`)."""
 GEOCALIB_SURE = 1.5
 """GeoCalib is sure enough on its own: the uncertainty of the roll, in degrees."""
+UNSURE = 180.0
+"""The uncertainty of a roll GeoCalib can say nothing about (an even picture), in degrees: no
+roll is less sure than that, and unlike infinity it can be kept in JSON."""
 MIN_ANGLE = 0.7
 MAX_ANGLE = 10.0
 MAX_SCALE = 1.25
@@ -101,6 +104,8 @@ def measure(rgb: np.ndarray, geocalib: GeoCalib | None) -> Horizon:
     """How the photo (RGB, upright) is turned. Blocking: run it in the worker."""
     tilt, sure = lines(rgb)
     roll, uncertainty = geocalib.roll(rgb) if geocalib is not None else (None, None)
+    if roll is not None and not math.isfinite(roll):
+        roll, uncertainty = None, None  # no answer: the photo stays as it is
     return Horizon(roll=roll, roll_uncertainty=uncertainty, lines=tilt, lines_sure=sure)
 
 
@@ -348,8 +353,10 @@ def fit(
     try:
         uncertainty = math.degrees(math.sqrt(max(0.0, float(np.linalg.inv(hessian)[0, 0]))))
     except np.linalg.LinAlgError:
-        uncertainty = math.inf
-    return math.degrees(theta[0]), uncertainty
+        uncertainty = UNSURE
+    if not math.isfinite(uncertainty):
+        uncertainty = UNSURE
+    return math.degrees(theta[0]), min(uncertainty, UNSURE)
 
 
 __all__ = [
