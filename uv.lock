@@ -1296,7 +1296,7 @@ wheels = [
 
 [[package]]
 name = "showrunner"
-version = "0.7.1rc2"
+version = "0.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

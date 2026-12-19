@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is 0.x, anything may change
 between releases.
 
-## [Unreleased]
+## [0.7.1] - 2026-12-19
 
 ### Added
 
@@ -29,6 +29,12 @@ between releases.
   not take. It is now kept as the largest uncertainty, and the photo is turned only when its
   straight lines say so, as before. Any other value that is not a number is written as empty,
   with a warning in the log, instead of stopping the sync.
+
+### Security
+
+- No new dependency. Known vulnerabilities, checked for 0.7.1: none in the Python packages and none
+  in what the web page ships. Two moderate ones in minimatch under eslint, in the tools that check
+  the code of the page, remain as in 0.7.0, and do not reach the image.
 
 ## [0.7.0] - 2026-12-18
 
